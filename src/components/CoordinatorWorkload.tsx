@@ -1,7 +1,82 @@
-import React, { useState } from 'react';
-import { CheckCircle2, RefreshCw, UserPlus, BookPlus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Minus, Plus, RefreshCw, UserPlus, BookPlus } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { SubjectIllustrationType } from '../types/education';
+
+interface WeeklyHoursControlProps {
+  value: number;
+  onChange: (nextHours: number) => void;
+}
+
+const WeeklyHoursControl: React.FC<WeeklyHoursControlProps> = ({ value, onChange }) => {
+  const [draft, setDraft] = useState<string>(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commitValue = (raw: string) => {
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(10, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) {
+      onChange(clamped);
+    }
+  };
+
+  return (
+    <div className="inline-flex items-center justify-end gap-1">
+      <button
+        type="button"
+        onClick={() => onChange(Math.max(1, value - 1))}
+        disabled={value <= 1}
+        aria-label="Disminuir horas"
+        className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors"
+      >
+        <Minus className="w-3.5 h-3.5" />
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={2}
+        value={draft}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const digits = e.target.value.replace(/\D/g, '');
+          setDraft(digits);
+          if (digits !== '') {
+            const parsed = parseInt(digits, 10);
+            if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 10) {
+              onChange(parsed);
+            }
+          }
+        }}
+        onBlur={() => commitValue(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commitValue(draft);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        aria-label="Horas por semana"
+        className="w-12 px-1.5 py-1 text-center text-xs font-mono border border-slate-200 rounded-md tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+      />
+      <button
+        type="button"
+        onClick={() => onChange(Math.min(10, value + 1))}
+        disabled={value >= 10}
+        aria-label="Aumentar horas"
+        className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors"
+      >
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+};
 
 export const CoordinatorWorkload: React.FC = () => {
   const {
@@ -27,7 +102,7 @@ export const CoordinatorWorkload: React.FC = () => {
   const [aCourseId, setACourseId] = useState(state.courses[0]?.id ?? '');
   const [aTeacherId, setATeacherId] = useState(state.teachers[0]?.id ?? '');
   const [aSubName, setASubName] = useState('');
-  const [aHours, setAHours] = useState(2);
+  const [aHours, setAHours] = useState('2');
 
   const orderedCourses = [...state.courses].sort((a, b) => a.order - b.order);
 
@@ -272,11 +347,16 @@ export const CoordinatorWorkload: React.FC = () => {
               Horas / Semana
             </label>
             <input
-              type="number"
-              min={1}
-              max={10}
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
               value={aHours}
-              onChange={(e) => setAHours(Number(e.target.value))}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setAHours(e.target.value.replace(/\D/g, ''))}
+              onBlur={() => {
+                const parsed = parseInt(aHours, 10);
+                setAHours(String(Number.isNaN(parsed) ? 2 : Math.max(1, Math.min(10, parsed))));
+              }}
               className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg tabular-nums"
             />
           </div>
@@ -408,19 +488,11 @@ export const CoordinatorWorkload: React.FC = () => {
                     </select>
                   </td>
                   <td className="py-2.5 px-4 text-right">
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
+                    <WeeklyHoursControl
                       value={sub.weeklyHours}
-                      onChange={(e) =>
-                        assignSubjectTeacher(
-                          sub.id,
-                          sub.teacherId,
-                          Math.max(1, Math.min(10, Number(e.target.value) || 1))
-                        )
+                      onChange={(nextHours) =>
+                        assignSubjectTeacher(sub.id, sub.teacherId, nextHours)
                       }
-                      className="w-16 px-2 py-1 text-right text-xs font-mono border border-slate-200 rounded-md tabular-nums"
                     />
                   </td>
                 </tr>

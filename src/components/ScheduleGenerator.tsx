@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { Calendar, Download, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
-import { DAYS_OF_WEEK, SCHOOL_TIME_BLOCKS } from '../utils/evaluation';
+import {
+  DAYS_OF_WEEK,
+  SCHOOL_TIME_BLOCKS,
+  getCourseTimeBlocks,
+} from '../utils/evaluation';
 import { DayOfWeek } from '../types/education';
 
 export const ScheduleGenerator: React.FC = () => {
@@ -92,7 +96,11 @@ export const ScheduleGenerator: React.FC = () => {
 
     if (!selectedCourse) return;
     const headers = ['Hora', ...DAYS_OF_WEEK];
-    const rows = SCHOOL_TIME_BLOCKS.map((block) => {
+    const courseRows = getCourseTimeBlocks(selectedCourse.stage);
+    const rows = courseRows.map((block) => {
+      if (block.kind === 'recreo') {
+        return [`${block.start}-${block.end}`, ...DAYS_OF_WEEK.map(() => block.label)];
+      }
       const cells = DAYS_OF_WEEK.map((day) => {
         const slot = courseSlots.find(
           (s) => s.day === day && s.blockIndex === block.index
@@ -123,8 +131,8 @@ export const ScheduleGenerator: React.FC = () => {
             Horario de Clases y Generador Sin Choques
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Consulta tu horario semanal consolidado de 1.º EGB a 3.º BGU o genera y edita
-            el horario individual de cada curso.
+            Clases de 40 min desde las 08:00 · Escuela (1.º–7.º EGB): recreo 10:00–10:40 y
+            salida 13:20 · Colegio (8.º EGB–3.º BGU): recreo 10:40–11:20 y salida 14:00.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -212,26 +220,20 @@ export const ScheduleGenerator: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-200">
               {SCHOOL_TIME_BLOCKS.map((block) => (
-                <React.Fragment key={block.index}>
-                  {block.index === 3 && (
-                    <tr className="bg-slate-50/70">
-                      <td
-                        colSpan={6}
-                        className="py-2 px-4 text-center text-xs font-medium text-slate-500 font-mono tabular-nums"
-                      >
-                        09:30 – 10:00 · Receso Institucional
-                      </td>
-                    </tr>
-                  )}
-                  <tr>
-                    <td className="py-3 px-4 align-top border-r border-slate-100">
-                      <div className="text-xs font-semibold text-slate-900">
-                        {block.label}
+                <tr key={block.index}>
+                  <td className="py-3 px-4 align-top border-r border-slate-100">
+                    <div className="text-xs font-semibold text-slate-900">
+                      {block.label}
+                    </div>
+                    <div className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
+                      {block.start}–{block.end}
+                    </div>
+                    {block.subLabel && (
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {block.subLabel}
                       </div>
-                      <div className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
-                        {block.start}–{block.end}
-                      </div>
-                    </td>
+                    )}
+                  </td>
                     {DAYS_OF_WEEK.map((day) => {
                       const matches = teacherSlots.filter(
                         (s) => s.day === day && s.blockIndex === block.index
@@ -275,7 +277,6 @@ export const ScheduleGenerator: React.FC = () => {
                       );
                     })}
                   </tr>
-                </React.Fragment>
               ))}
             </tbody>
           </table>
@@ -387,19 +388,21 @@ export const ScheduleGenerator: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {SCHOOL_TIME_BLOCKS.map((block) => (
-                    <React.Fragment key={block.index}>
-                      {block.index === 3 && (
-                        <tr className="bg-slate-50/70">
+                  {getCourseTimeBlocks(selectedCourse.stage).map((block) => {
+                    if (block.kind === 'recreo') {
+                      return (
+                        <tr key={`recreo-${block.index}`} className="bg-slate-50/70">
                           <td
                             colSpan={6}
-                            className="py-2 px-4 text-center text-xs font-medium text-slate-500 font-mono tabular-nums"
+                            className="py-2 px-4 text-center text-xs font-medium text-slate-600 font-mono tabular-nums"
                           >
-                            09:30 – 10:00 · Receso Institucional
+                            {block.start} – {block.end} · {block.label} (40 min)
                           </td>
                         </tr>
-                      )}
-                      <tr>
+                      );
+                    }
+                    return (
+                      <tr key={block.index}>
                         <td className="py-3 px-4 align-top border-r border-slate-100">
                           <div className="text-xs font-semibold text-slate-900">
                             {block.label}
@@ -504,8 +507,8 @@ export const ScheduleGenerator: React.FC = () => {
                           );
                         })}
                       </tr>
-                    </React.Fragment>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

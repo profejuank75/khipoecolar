@@ -15,27 +15,85 @@ export const DAYS_OF_WEEK: DayOfWeek[] = ['Lunes', 'Martes', 'Miércoles', 'Juev
 export interface TimeBlock {
   index: number;
   label: string;
+  subLabel?: string;
   start: string;
   end: string;
 }
 
+export interface CourseScheduleRow extends TimeBlock {
+  kind: 'class' | 'recreo';
+}
+
+// Unified 40-minute institutional clock grid from 08:00 to 14:00.
+// Block 3 (10:00-10:40): Recreo Escuela / 4.ª Hora Colegio
+// Block 4 (10:40-11:20): 4.ª Hora Escuela / Recreo Colegio
+// Block 8 (13:20-14:00): 8.ª Hora Colegio (Escuela termina a las 13:20)
 export const SCHOOL_TIME_BLOCKS: TimeBlock[] = [
-  { index: 0, label: '1.ª Hora', start: '07:15', end: '08:00' },
-  { index: 1, label: '2.ª Hora', start: '08:00', end: '08:45' },
-  { index: 2, label: '3.ª Hora', start: '08:45', end: '09:30' },
-  { index: 3, label: '4.ª Hora', start: '10:00', end: '10:45' },
-  { index: 4, label: '5.ª Hora', start: '10:45', end: '11:30' },
-  { index: 5, label: '6.ª Hora', start: '11:30', end: '12:15' },
-  { index: 6, label: '7.ª Hora', start: '12:15', end: '13:00' },
+  { index: 0, label: '1.ª Hora', start: '08:00', end: '08:40' },
+  { index: 1, label: '2.ª Hora', start: '08:40', end: '09:20' },
+  { index: 2, label: '3.ª Hora', start: '09:20', end: '10:00' },
+  { index: 3, label: '10:00–10:40', subLabel: 'Recreo Esc. / 4.ª Col.', start: '10:00', end: '10:40' },
+  { index: 4, label: '10:40–11:20', subLabel: '4.ª Esc. / Recreo Col.', start: '10:40', end: '11:20' },
+  { index: 5, label: '5.ª Hora', start: '11:20', end: '12:00' },
+  { index: 6, label: '6.ª Hora', start: '12:00', end: '12:40' },
+  { index: 7, label: '7.ª Hora', subLabel: 'Fin Escuela 13:20', start: '12:40', end: '13:20' },
+  { index: 8, label: '8.ª Hora', subLabel: 'Solo Colegio · Fin 14:00', start: '13:20', end: '14:00' },
 ];
 
+export function getCourseTimeBlocks(
+  stage: 'egb_inicial_media' | 'egb_superior_bgu'
+): CourseScheduleRow[] {
+  if (stage === 'egb_inicial_media') {
+    // Escuela (1.º a 7.º EGB): 08:00 - 13:20, recreo 10:00 - 10:40
+    return [
+      { kind: 'class', index: 0, label: '1.ª Hora', start: '08:00', end: '08:40' },
+      { kind: 'class', index: 1, label: '2.ª Hora', start: '08:40', end: '09:20' },
+      { kind: 'class', index: 2, label: '3.ª Hora', start: '09:20', end: '10:00' },
+      { kind: 'recreo', index: 3, label: 'Recreo Escuela', start: '10:00', end: '10:40' },
+      { kind: 'class', index: 4, label: '4.ª Hora', start: '10:40', end: '11:20' },
+      { kind: 'class', index: 5, label: '5.ª Hora', start: '11:20', end: '12:00' },
+      { kind: 'class', index: 6, label: '6.ª Hora', start: '12:00', end: '12:40' },
+      { kind: 'class', index: 7, label: '7.ª Hora', start: '12:40', end: '13:20' },
+    ];
+  }
+
+  // Colegio (8.º EGB a 3.º BGU): 08:00 - 14:00, recreo 10:40 - 11:20
+  return [
+    { kind: 'class', index: 0, label: '1.ª Hora', start: '08:00', end: '08:40' },
+    { kind: 'class', index: 1, label: '2.ª Hora', start: '08:40', end: '09:20' },
+    { kind: 'class', index: 2, label: '3.ª Hora', start: '09:20', end: '10:00' },
+    { kind: 'class', index: 3, label: '4.ª Hora', start: '10:00', end: '10:40' },
+    { kind: 'recreo', index: 4, label: 'Recreo Colegio', start: '10:40', end: '11:20' },
+    { kind: 'class', index: 5, label: '5.ª Hora', start: '11:20', end: '12:00' },
+    { kind: 'class', index: 6, label: '6.ª Hora', start: '12:00', end: '12:40' },
+    { kind: 'class', index: 7, label: '7.ª Hora', start: '12:40', end: '13:20' },
+    { kind: 'class', index: 8, label: '8.ª Hora', start: '13:20', end: '14:00' },
+  ];
+}
+
 export const ACTIVITY_TYPE_LABELS: Record<ActivityType, string> = {
-  tarea: 'Tarea / Deber',
-  leccion: 'Lección',
-  taller: 'Taller / Práctica',
-  proyecto: 'Proyecto / Grupal',
+  tarea: 'Tareas',
+  leccion: 'Lecciones',
+  taller: 'Actividad Individual',
+  proyecto: 'Actividad Grupal',
   examen: 'Examen Sumativo',
 };
+
+export const ACTIVITY_TYPE_SHORT_LABELS: Record<ActivityType, string> = {
+  tarea: 'Tareas',
+  leccion: 'Lecciones',
+  taller: 'Individuales',
+  proyecto: 'Grupales',
+  examen: 'Examen',
+};
+
+export const ACTIVITY_TYPE_ORDER: ActivityType[] = [
+  'tarea',
+  'leccion',
+  'taller',
+  'proyecto',
+  'examen',
+];
 
 export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
   loei_trimestral_70_30: {
@@ -45,10 +103,10 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     scaleMax: 10,
     passingScore: 7,
     weights: {
-      tarea: 20,
-      leccion: 20,
-      taller: 15,
-      proyecto: 15,
+      tarea: 25,
+      leccion: 25,
+      taller: 10,
+      proyecto: 10,
       examen: 30,
     },
   },
@@ -59,10 +117,10 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     scaleMax: 10,
     passingScore: 7,
     weights: {
-      tarea: 25,
-      leccion: 25,
-      taller: 15,
-      proyecto: 15,
+      tarea: 28,
+      leccion: 28,
+      taller: 12,
+      proyecto: 12,
       examen: 20,
     },
   },
@@ -73,10 +131,10 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     scaleMax: 10,
     passingScore: 7,
     weights: {
-      tarea: 15,
-      leccion: 15,
-      taller: 15,
-      proyecto: 15,
+      tarea: 20,
+      leccion: 20,
+      taller: 10,
+      proyecto: 10,
       examen: 40,
     },
   },
@@ -87,10 +145,10 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     scaleMax: 10,
     passingScore: 7,
     weights: {
-      tarea: 20,
-      leccion: 20,
-      taller: 15,
-      proyecto: 15,
+      tarea: 25,
+      leccion: 25,
+      taller: 10,
+      proyecto: 10,
       examen: 30,
     },
   },
@@ -270,11 +328,15 @@ export function generateConflictFreeSchedule(
   courseId: string,
   classroom: string,
   courseSubjects: Subject[],
-  otherCourseSlots: ScheduleSlot[]
+  otherCourseSlots: ScheduleSlot[],
+  courseStage: 'egb_inicial_media' | 'egb_superior_bgu' = 'egb_inicial_media'
 ): { slots: ScheduleSlot[]; unplacedHours: { subjectName: string; remaining: number }[] } {
   const newSlots: ScheduleSlot[] = [];
   const occupiedByCourse = new Set<string>();
   const teacherBusyAt = new Set<string>();
+  const validClassBlocks = getCourseTimeBlocks(courseStage).filter(
+    (b) => b.kind === 'class'
+  );
 
   for (const slot of otherCourseSlots) {
     teacherBusyAt.add(`${slot.day}::${slot.blockIndex}::${slot.teacherName.trim().toLowerCase()}`);
@@ -306,7 +368,7 @@ export function generateConflictFreeSchedule(
         if (remaining <= 0) break;
         if (daysCountForSubject[day] >= maxPerDay) continue;
 
-        for (const block of SCHOOL_TIME_BLOCKS) {
+        for (const block of validClassBlocks) {
           if (remaining <= 0) break;
           if (daysCountForSubject[day] >= maxPerDay) break;
 

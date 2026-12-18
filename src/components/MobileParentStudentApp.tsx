@@ -15,10 +15,12 @@ import {
 import { useSchool } from '../context/SchoolContext';
 import {
   ACTIVITY_TYPE_LABELS,
+  ACTIVITY_TYPE_ORDER,
+  ACTIVITY_TYPE_SHORT_LABELS,
   DAYS_OF_WEEK,
-  SCHOOL_TIME_BLOCKS,
   computeStudentOverallAverage,
   computeStudentSubjectGrades,
+  getCourseTimeBlocks,
 } from '../utils/evaluation';
 import { DayOfWeek } from '../types/education';
 import { Avatar } from './Avatar';
@@ -527,6 +529,22 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                           </div>
                         </div>
 
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                          {ACTIVITY_TYPE_ORDER.filter((t) => t !== 'examen').map((itemType) => (
+                            <div
+                              key={itemType}
+                              className="px-2.5 py-1.5 bg-white border border-slate-200/80 rounded-lg flex items-center justify-between gap-2"
+                            >
+                              <span className="text-slate-600 truncate">
+                                {ACTIVITY_TYPE_SHORT_LABELS[itemType]} ({state.evaluationModel.weights[itemType]}%)
+                              </span>
+                              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                {comp.componentAverages[itemType]?.toFixed(2) ?? '—'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
                         <div className="divide-y divide-slate-200/70">
                           {subjActs.map((act) => {
                             const g = state.grades.find(
@@ -719,7 +737,23 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
             </div>
 
             <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
-              {SCHOOL_TIME_BLOCKS.map((block) => {
+              {getCourseTimeBlocks(course?.stage ?? 'egb_inicial_media').map((block) => {
+                if (block.kind === 'recreo') {
+                  return (
+                    <div
+                      key={`recreo-${block.index}`}
+                      className="px-3.5 py-2.5 bg-slate-50 flex items-center justify-between gap-3"
+                    >
+                      <div className="w-24 shrink-0 text-xs font-mono font-medium text-slate-500 tabular-nums">
+                        {block.start}–{block.end}
+                      </div>
+                      <div className="flex-1 text-xs font-semibold text-slate-600">
+                        {block.label} (40 min)
+                      </div>
+                    </div>
+                  );
+                }
+
                 const slot = daySlots.find((s) => s.blockIndex === block.index);
                 const subj = slot
                   ? courseSubjects.find((sub) => sub.id === slot.subjectId)
@@ -755,6 +789,11 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                 );
               })}
             </div>
+            <p className="text-[11px] text-slate-500 text-center font-mono tabular-nums">
+              {course?.stage === 'egb_superior_bgu'
+                ? 'Colegio · Clases de 40 min · Fin de jornada 14:00'
+                : 'Escuela · Clases de 40 min · Fin de jornada 13:20'}
+            </p>
           </div>
         )}
       </div>

@@ -108,22 +108,79 @@ interface SchoolContextValue {
 
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
+const BELL_MIGRATION_FLAG = 'khipuescolar_bell_40m_v1';
+const LOEI_ITEMS_MIGRATION_FLAG = 'khipuescolar_loei_items_v2';
+
 function loadInitialState(): SchoolState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as SchoolState;
+      let parsed = JSON.parse(raw) as SchoolState;
       if (
         parsed &&
         Array.isArray(parsed.courses) &&
         Array.isArray(parsed.teachers) &&
         Array.isArray(parsed.students)
       ) {
+        let changed = false;
+
+        if (!localStorage.getItem(BELL_MIGRATION_FLAG)) {
+          let rebuilt: ScheduleSlot[] = [];
+          for (const course of parsed.courses) {
+            const courseSubjects = parsed.subjects.filter((s) => s.courseId === course.id);
+            const { slots } = generateConflictFreeSchedule(
+              course.id,
+              course.classroom,
+              courseSubjects,
+              rebuilt,
+              course.stage
+            );
+            rebuilt = [...rebuilt, ...slots];
+          }
+          parsed = { ...parsed, schedule: rebuilt };
+          localStorage.setItem(BELL_MIGRATION_FLAG, '1');
+          changed = true;
+        }
+
+        if (!localStorage.getItem(LOEI_ITEMS_MIGRATION_FLAG)) {
+          const nextModel =
+            parsed.evaluationModel?.presetId === 'loei_trimestral_70_30'
+              ? LAW_PRESETS.loei_trimestral_70_30
+              : parsed.evaluationModel;
+
+          const existingIds = new Set(parsed.activities.map((a) => a.id));
+          const extraActivities = INITIAL_SCHOOL_STATE.activities.filter(
+            (a) => (a.type === 'taller' || a.type === 'proyecto') && !existingIds.has(a.id)
+          );
+          const extraActIds = new Set(extraActivities.map((a) => a.id));
+          const extraGrades = INITIAL_SCHOOL_STATE.grades.filter((g) =>
+            extraActIds.has(g.activityId)
+          );
+
+          parsed = {
+            ...parsed,
+            evaluationModel: nextModel,
+            activities: [...parsed.activities, ...extraActivities],
+            grades: [...parsed.grades, ...extraGrades],
+          };
+          localStorage.setItem(LOEI_ITEMS_MIGRATION_FLAG, '1');
+          changed = true;
+        }
+
+        if (changed) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        }
         return parsed;
       }
     }
   } catch {
     // ignore storage parse failures
+  }
+  try {
+    localStorage.setItem(BELL_MIGRATION_FLAG, '1');
+    localStorage.setItem(LOEI_ITEMS_MIGRATION_FLAG, '1');
+  } catch {
+    // ignore
   }
   return INITIAL_SCHOOL_STATE;
 }
@@ -783,7 +840,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           courseId,
           course.classroom,
           courseSubjects,
-          otherSlots
+          otherSlots,
+          course.stage
         );
         unplacedResult = unplacedHours;
 

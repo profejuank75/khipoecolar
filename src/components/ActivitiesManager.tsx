@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Plus, Trash2, CheckSquare } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
-import { ACTIVITY_TYPE_LABELS } from '../utils/evaluation';
+import {
+  ACTIVITY_TYPE_LABELS,
+  ACTIVITY_TYPE_ORDER,
+  ACTIVITY_TYPE_SHORT_LABELS,
+} from '../utils/evaluation';
 import { ActivityType } from '../types/education';
 
 interface ActivitiesManagerProps {
@@ -82,11 +86,11 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Tareas, Lecciones, Talleres y Exámenes
+            Tareas, Lecciones, Act. Individuales, Grupales y Exámenes
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Crea insumos evaluativos vinculados directamente a los porcentajes de la ley
-            educativa vigente y califica al instante.
+            Crea insumos del 70% formativo y 30% sumativo según la ley educativa vigente y
+            revisa notas con promedio al instante.
           </p>
         </div>
 
@@ -143,7 +147,7 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
                 onChange={(e) => setType(e.target.value as ActivityType)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
               >
-                {(Object.keys(ACTIVITY_TYPE_LABELS) as ActivityType[]).map((key) => (
+                {ACTIVITY_TYPE_ORDER.map((key) => (
                   <option key={key} value={key}>
                     {ACTIVITY_TYPE_LABELS[key]} ({state.evaluationModel.weights[key]}%)
                   </option>
@@ -254,7 +258,7 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
           >
             Todas
           </button>
-          {(Object.keys(ACTIVITY_TYPE_LABELS) as ActivityType[]).map((key) => (
+          {ACTIVITY_TYPE_ORDER.map((key) => (
             <button
               key={key}
               type="button"
@@ -265,7 +269,7 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {ACTIVITY_TYPE_LABELS[key].split(' ')[0]}
+              {ACTIVITY_TYPE_SHORT_LABELS[key]}
             </button>
           ))}
         </div>
@@ -290,11 +294,19 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
           ) : (
             filteredActivities.map((act) => {
               const subj = state.subjects.find((s) => s.id === act.subjectId);
-              const gradedCount = courseStudents.filter((st) =>
-                state.grades.some(
-                  (g) => g.activityId === act.id && g.studentId === st.id && g.score !== null
+              const gradedScores = courseStudents
+                .map(
+                  (st) =>
+                    state.grades.find(
+                      (g) => g.activityId === act.id && g.studentId === st.id
+                    )?.score
                 )
-              ).length;
+                .filter((s): s is number => s !== null && s !== undefined);
+              const gradedCount = gradedScores.length;
+              const actAvg =
+                gradedCount > 0
+                  ? gradedScores.reduce((acc, v) => acc + v, 0) / gradedCount
+                  : null;
               const isSelected = gradingActivityId === act.id;
 
               return (
@@ -316,9 +328,16 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs font-mono text-slate-500 tabular-nums mr-2">
-                      {gradedCount}/{courseStudents.length} calif.
-                    </span>
+                    <div className="text-right mr-2 tabular-nums">
+                      <div className="text-xs font-mono text-slate-500">
+                        {gradedCount}/{courseStudents.length} calif.
+                      </div>
+                      {actAvg !== null && (
+                        <div className="text-xs font-mono font-semibold text-blue-700">
+                          Prom. {actAvg.toFixed(2)}
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() =>

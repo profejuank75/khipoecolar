@@ -68,7 +68,8 @@ function buildInitialSchedule(): ScheduleSlot[] {
       course.id,
       course.classroom,
       courseSubjects,
-      allSlots
+      allSlots,
+      course.stage
     );
     allSlots = [...allSlots, ...slots];
   }
@@ -182,6 +183,38 @@ function buildActivitiesAndGrades(): {
       createdAt: yesterdayDate,
     };
 
+    const actIndividual: Activity = {
+      id: `act-${course.id}-i1`,
+      courseId: course.id,
+      subjectId: techSub.id,
+      periodId: 'per-t1',
+      title: isComputing
+        ? `Actividad individual: Práctica en hoja de cálculo (${course.shortName})`
+        : `Actividad individual: Programación de LED y pulsador (${course.shortName})`,
+      description: 'Trabajo individual desarrollado en clase.',
+      type: 'taller',
+      dueDate: yesterdayDate,
+      maxScore: 10,
+      published: true,
+      createdAt: yesterdayDate,
+    };
+
+    const actGrupal: Activity = {
+      id: `act-${course.id}-g1`,
+      courseId: course.id,
+      subjectId: techSub.id,
+      periodId: 'per-t1',
+      title: isComputing
+        ? `Actividad grupal: Presentación colaborativa (${course.shortName})`
+        : `Actividad grupal: Prototipo robot seguidor (${course.shortName})`,
+      description: 'Trabajo en equipo con exposición y rúbrica grupal.',
+      type: 'proyecto',
+      dueDate: inThreeDaysISO,
+      maxScore: 10,
+      published: true,
+      createdAt: yesterdayDate,
+    };
+
     const actExamen: Activity = {
       id: `act-${course.id}-ex1`,
       courseId: course.id,
@@ -198,14 +231,14 @@ function buildActivitiesAndGrades(): {
       createdAt: todayISO,
     };
 
-    activities.push(actTarea, actLeccion, actExamen);
+    activities.push(actTarea, actLeccion, actIndividual, actGrupal, actExamen);
 
     const courseStudents = STUDENTS.filter((st) => st.courseId === course.id);
     courseStudents.forEach((st, idx) => {
       const baseScores = [
-        [9.4, 9.2, 9.5],
-        [8.3, 7.9, 8.1],
-        [6.5, 6.2, 6.8],
+        [9.4, 9.2, 9.0, 9.6, 9.5],
+        [8.3, 7.9, 8.4, 8.2, 8.1],
+        [6.5, 6.2, 7.1, 7.4, 6.8],
       ][idx % 3];
 
       grades.push(
@@ -224,8 +257,20 @@ function buildActivitiesAndGrades(): {
         },
         {
           studentId: st.id,
-          activityId: actExamen.id,
+          activityId: actIndividual.id,
           score: baseScores[2],
+          updatedAt: yesterdayDate,
+        },
+        {
+          studentId: st.id,
+          activityId: actGrupal.id,
+          score: baseScores[3],
+          updatedAt: todayISO,
+        },
+        {
+          studentId: st.id,
+          activityId: actExamen.id,
+          score: baseScores[4],
           updatedAt: todayISO,
         }
       );
@@ -236,7 +281,7 @@ function buildActivitiesAndGrades(): {
         studentId: st.id,
         date: todayISO,
         status: idx === 2 && course.order % 4 === 0 ? 'atraso' : 'presente',
-        note: idx === 2 && course.order % 4 === 0 ? 'Ingreso 07:22' : undefined,
+        note: idx === 2 && course.order % 4 === 0 ? 'Ingreso 08:12' : undefined,
         updatedAt: todayISO,
       });
     });
