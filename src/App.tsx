@@ -1,11 +1,19 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
+  Calendar,
+  ClipboardList,
   Cloud,
   CloudUpload,
+  GraduationCap,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   RotateCcw,
+  SlidersHorizontal,
   Smartphone,
+  UserCheck,
+  Users,
 } from 'lucide-react';
 import { SchoolProvider, useSchool } from './context/SchoolContext';
 import { DashboardOverview, PortalSection } from './components/DashboardOverview';
@@ -20,6 +28,8 @@ import { TeacherCoursesView } from './components/TeacherCoursesView';
 import { CoordinatorWorkload } from './components/CoordinatorWorkload';
 import { KhipuLogo } from './components/KhipuLogo';
 import { Avatar } from './components/Avatar';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { TeacherProfile, UserRole } from './types/education';
 
 const AUTH_STORAGE_KEY = 'khipuescolar_auth_v2';
@@ -190,6 +200,28 @@ const PlatformWorkspace: React.FC = () => {
           ['horarios', 'Horarios'],
         ];
 
+  const sectionIcons: Record<PortalSection, React.ElementType> = {
+    mis_cursos: BookOpen,
+    actividades: ClipboardList,
+    notas: GraduationCap,
+    asistencia: UserCheck,
+    horarios: Calendar,
+    coordinacion: SlidersHorizontal,
+    cursos: Users,
+    resumen: LayoutGrid,
+  };
+
+  const mobileShortLabels: Record<PortalSection, string> = {
+    mis_cursos: 'Cursos',
+    actividades: 'Tareas',
+    notas: 'Notas',
+    asistencia: 'Asistencia',
+    horarios: 'Horario',
+    coordinacion: 'Carga',
+    cursos: 'Cursos',
+    resumen: 'Resumen',
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Top Bar Contract: 3 exact zones separated by gap-8 */}
@@ -242,18 +274,20 @@ const PlatformWorkspace: React.FC = () => {
             </div>
           )}
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={() =>
                 setWorkspaceMode((m) => (m === 'portal' ? 'mobile' : 'portal'))
               }
-              className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              className="px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
             >
               {workspaceMode === 'portal' ? (
                 <>
                   <Smartphone className="w-4 h-4" />
-                  <span>App Padres y Alumnos</span>
+                  <span className="hidden sm:inline">App Padres y Alumnos</span>
+                  <span className="sm:hidden">App Familiar</span>
                 </>
               ) : (
                 <>
@@ -269,23 +303,7 @@ const PlatformWorkspace: React.FC = () => {
       {/* Secondary Contextual Workspace Bar */}
       {workspaceMode === 'portal' && currentTeacher && (
         <div className="bg-white/80 border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex md:hidden items-center gap-1.5 overflow-x-auto w-full pb-1">
-              {navItems.map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setSection(key)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 ${
-                    section === key
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
               <Avatar
@@ -404,7 +422,11 @@ const PlatformWorkspace: React.FC = () => {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main
+        className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 ${
+          workspaceMode === 'portal' && currentTeacher ? 'pb-24 md:pb-8' : ''
+        }`}
+      >
         {workspaceMode === 'mobile' ? (
           <MobileParentStudentApp
             selectedStudentId={selectedStudentId}
@@ -458,6 +480,36 @@ const PlatformWorkspace: React.FC = () => {
           )
         )}
       </main>
+
+      {/* Mobile Native Bottom Tab Bar for Teacher/Coordinator Portal */}
+      {workspaceMode === 'portal' && currentTeacher && (
+        <nav
+          aria-label="Navegación móvil del portal"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 items-center px-1 pb-[env(safe-area-inset-bottom)]"
+        >
+          {navItems.map(([key, label]) => {
+            const Icon = sectionIcons[key];
+            const active = section === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSection(key)}
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors ${
+                  active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] font-medium tracking-tight">
+                  {mobileShortLabels[key] ?? label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      <OfflineIndicator />
     </div>
   );
 };

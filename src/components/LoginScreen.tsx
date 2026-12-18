@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { TeacherProfile, UserRole } from '../types/education';
 import { KhipuLogo } from './KhipuLogo';
+import { PWAInstallButton } from './PWAInstallButton';
+import { OfflineIndicator } from './OfflineIndicator';
 
 interface LoginScreenProps {
   institutionName: string;
@@ -130,18 +132,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       </div>
 
       {/* Right Panel: Clean Login Card with Cedula Only */}
-      <div className="lg:w-1/2 bg-white p-8 sm:p-12 lg:p-16 flex flex-col justify-center items-center relative">
+      <div className="lg:w-1/2 bg-white p-6 sm:p-12 lg:p-16 flex flex-col justify-center items-center relative">
         <div className="w-full max-w-md space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <KhipuLogo size="md" />
-            <button
-              type="button"
-              onClick={onOpenFamilyMobile}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-blue-700" />
-              <span>Ver App Familiar</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <PWAInstallButton compact />
+              <button
+                type="button"
+                onClick={onOpenFamilyMobile}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-blue-700" />
+                <span>App Familiar</span>
+              </button>
+            </div>
           </div>
 
           <div className="space-y-1 pt-4">
@@ -282,6 +287,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </div>
       </div>
+      <OfflineIndicator />
     </div>
   );
 };
