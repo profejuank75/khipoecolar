@@ -20,7 +20,7 @@ const TEACHERS: TeacherProfile[] = [
     title: 'Coordinador Académico y Docente',
     specialty: 'Computación (1.º–7.º EGB) y Robótica (8.º EGB–3.º BGU)',
     roles: ['docente', 'coordinador'],
-    avatarUrl: '/src/assets/images/avatar_padre_familia_1797552629229.jpg',
+    avatarUrl: '/assets/aistudio/image_561dcec4.png',
   },
 ];
 
@@ -215,6 +215,22 @@ function buildActivitiesAndGrades(): {
       createdAt: yesterdayDate,
     };
 
+    const actInterdisciplinar: Activity = {
+      id: `act-${course.id}-int1`,
+      courseId: course.id,
+      subjectId: techSub.id,
+      periodId: 'per-t1',
+      title: isComputing
+        ? `Proyecto Interdisciplinar: Aplicación tecnológica trimestral (${course.shortName})`
+        : `Proyecto Interdisciplinar: Sistema autónomo de automatización (${course.shortName})`,
+      description: 'Proyecto integrador interdisciplinar (10% nota trimestral).',
+      type: 'interdisciplinar',
+      dueDate: inSixDaysISO,
+      maxScore: 10,
+      published: true,
+      createdAt: todayISO,
+    };
+
     const actExamen: Activity = {
       id: `act-${course.id}-ex1`,
       courseId: course.id,
@@ -231,14 +247,21 @@ function buildActivitiesAndGrades(): {
       createdAt: todayISO,
     };
 
-    activities.push(actTarea, actLeccion, actIndividual, actGrupal, actExamen);
+    activities.push(
+      actTarea,
+      actLeccion,
+      actIndividual,
+      actGrupal,
+      actInterdisciplinar,
+      actExamen
+    );
 
     const courseStudents = STUDENTS.filter((st) => st.courseId === course.id);
     courseStudents.forEach((st, idx) => {
       const baseScores = [
-        [9.4, 9.2, 9.0, 9.6, 9.5],
-        [8.3, 7.9, 8.4, 8.2, 8.1],
-        [6.5, 6.2, 7.1, 7.4, 6.8],
+        [9.4, 9.2, 9.0, 9.6, 9.3, 9.5],
+        [8.3, 7.9, 8.4, 8.2, 8.0, 8.1],
+        [6.5, 6.2, 7.1, 7.4, 7.0, 6.8],
       ][idx % 3];
 
       grades.push(
@@ -269,8 +292,14 @@ function buildActivitiesAndGrades(): {
         },
         {
           studentId: st.id,
-          activityId: actExamen.id,
+          activityId: actInterdisciplinar.id,
           score: baseScores[4],
+          updatedAt: todayISO,
+        },
+        {
+          studentId: st.id,
+          activityId: actExamen.id,
+          score: baseScores[5],
           updatedAt: todayISO,
         }
       );

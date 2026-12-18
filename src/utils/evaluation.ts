@@ -76,7 +76,8 @@ export const ACTIVITY_TYPE_LABELS: Record<ActivityType, string> = {
   leccion: 'Lecciones',
   taller: 'Actividad Individual',
   proyecto: 'Actividad Grupal',
-  examen: 'Examen Sumativo',
+  interdisciplinar: 'Proyecto Interdisciplinar',
+  examen: 'Examen Trimestral',
 };
 
 export const ACTIVITY_TYPE_SHORT_LABELS: Record<ActivityType, string> = {
@@ -84,6 +85,7 @@ export const ACTIVITY_TYPE_SHORT_LABELS: Record<ActivityType, string> = {
   leccion: 'Lecciones',
   taller: 'Individuales',
   proyecto: 'Grupales',
+  interdisciplinar: 'Interdisciplinar',
   examen: 'Examen',
 };
 
@@ -92,6 +94,7 @@ export const ACTIVITY_TYPE_ORDER: ActivityType[] = [
   'leccion',
   'taller',
   'proyecto',
+  'interdisciplinar',
   'examen',
 ];
 
@@ -107,7 +110,8 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
       leccion: 25,
       taller: 10,
       proyecto: 10,
-      examen: 30,
+      interdisciplinar: 10,
+      examen: 20,
     },
   },
   clasico_quimestral_80_20: {
@@ -121,6 +125,7 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
       leccion: 28,
       taller: 12,
       proyecto: 12,
+      interdisciplinar: 0,
       examen: 20,
     },
   },
@@ -135,7 +140,8 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
       leccion: 20,
       taller: 10,
       proyecto: 10,
-      examen: 40,
+      interdisciplinar: 10,
+      examen: 30,
     },
   },
   personalizado: {
@@ -149,7 +155,8 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
       leccion: 25,
       taller: 10,
       proyecto: 10,
-      examen: 30,
+      interdisciplinar: 10,
+      examen: 20,
     },
   },
 };
@@ -224,12 +231,20 @@ export function computeStudentSubjectGrades(
     (a) => a.subjectId === subjectId && a.periodId === periodId
   );
 
-  const types: ActivityType[] = ['tarea', 'leccion', 'taller', 'proyecto', 'examen'];
+  const types: ActivityType[] = [
+    'tarea',
+    'leccion',
+    'taller',
+    'proyecto',
+    'interdisciplinar',
+    'examen',
+  ];
   const componentAverages: Record<ActivityType, number | null> = {
     tarea: null,
     leccion: null,
     taller: null,
     proyecto: null,
+    interdisciplinar: null,
     examen: null,
   };
 
@@ -258,6 +273,8 @@ export function computeStudentSubjectGrades(
   let weightedSum = 0;
   let formativeActiveWeight = 0;
   let formativeWeightedSum = 0;
+  let summativeActiveWeight = 0;
+  let summativeWeightedSum = 0;
 
   for (const type of types) {
     const avg = componentAverages[type];
@@ -265,9 +282,12 @@ export function computeStudentSubjectGrades(
     if (avg !== null && weight > 0) {
       activeWeightSum += weight;
       weightedSum += avg * weight;
-      if (type !== 'examen') {
+      if (type !== 'examen' && type !== 'interdisciplinar') {
         formativeActiveWeight += weight;
         formativeWeightedSum += avg * weight;
+      } else {
+        summativeActiveWeight += weight;
+        summativeWeightedSum += avg * weight;
       }
     }
   }
@@ -277,7 +297,10 @@ export function computeStudentSubjectGrades(
       ? Number((formativeWeightedSum / formativeActiveWeight).toFixed(2))
       : null;
 
-  const summativeWeighted = componentAverages.examen;
+  const summativeWeighted =
+    summativeActiveWeight > 0
+      ? Number((summativeWeightedSum / summativeActiveWeight).toFixed(2))
+      : null;
 
   const finalScore =
     activeWeightSum > 0 ? Number((weightedSum / activeWeightSum).toFixed(2)) : null;

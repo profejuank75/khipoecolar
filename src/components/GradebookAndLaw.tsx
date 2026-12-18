@@ -130,6 +130,11 @@ const ITEM_GROUP_STYLES: Record<
     headerText: 'text-emerald-900',
     avgBg: 'bg-emerald-50/50',
   },
+  interdisciplinar: {
+    headerBg: 'bg-purple-50/90',
+    headerText: 'text-purple-900',
+    avgBg: 'bg-purple-50/50',
+  },
   examen: {
     headerBg: 'bg-amber-50/90',
     headerText: 'text-amber-900',
@@ -190,6 +195,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
     leccion: subjectActivities.filter((a) => a.type === 'leccion'),
     taller: subjectActivities.filter((a) => a.type === 'taller'),
     proyecto: subjectActivities.filter((a) => a.type === 'proyecto'),
+    interdisciplinar: subjectActivities.filter((a) => a.type === 'interdisciplinar'),
     examen: subjectActivities.filter((a) => a.type === 'examen'),
   };
 

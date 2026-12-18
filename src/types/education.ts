@@ -1,6 +1,12 @@
 export type DayOfWeek = 'Lunes' | 'Martes' | 'Miércoles' | 'Jueves' | 'Viernes';
 
-export type ActivityType = 'tarea' | 'leccion' | 'taller' | 'proyecto' | 'examen';
+export type ActivityType =
+  | 'tarea'
+  | 'leccion'
+  | 'taller'
+  | 'proyecto'
+  | 'interdisciplinar'
+  | 'examen';
 
 export type AttendanceStatus = 'presente' | 'atraso' | 'justificada' | 'injustificada';
 
@@ -47,6 +53,7 @@ export interface EvaluationWeights {
   leccion: number;
   taller: number;
   proyecto: number;
+  interdisciplinar: number;
   examen: number;
 }
 

@@ -41,8 +41,8 @@ import {
   signOutFirebase,
 } from '../firebase';
 
-const STORAGE_KEY = 'khipuescolar_state_v3';
-const BROADCAST_CHANNEL_NAME = 'khipuescolar_realtime_sync_v3';
+const STORAGE_KEY = 'khipuescolar_state_v4';
+const BROADCAST_CHANNEL_NAME = 'khipuescolar_realtime_sync_v4';
 
 function cleanStr(val: string | undefined, maxLen: number, fallback = ''): string {
   const s = (val ?? fallback).trim();
@@ -123,6 +123,13 @@ function loadInitialState(): SchoolState {
         Array.isArray(parsed.students)
       ) {
         let changed = false;
+
+        // Ensure teacher avatar is updated to uploaded profile image
+        const mainTeacher = parsed.teachers.find((t) => t.id === 'tch-main');
+        if (mainTeacher && mainTeacher.avatarUrl !== '/assets/aistudio/image_561dcec4.png') {
+          mainTeacher.avatarUrl = '/assets/aistudio/image_561dcec4.png';
+          changed = true;
+        }
 
         if (!localStorage.getItem(BELL_MIGRATION_FLAG)) {
           let rebuilt: ScheduleSlot[] = [];
