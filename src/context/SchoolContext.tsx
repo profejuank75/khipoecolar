@@ -1,0 +1,1367 @@
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  Activity,
+  AttendanceRecord,
+  AttendanceStatus,
+  Course,
+  DayOfWeek,
+  EvaluationModel,
+  GradeEntry,
+  LawPresetId,
+  RealtimeEvent,
+  ScheduleSlot,
+  SchoolState,
+  Student,
+  Subject,
+  TeacherProfile,
+} from '../types/education';
+import { INITIAL_SCHOOL_STATE } from '../data/seedData';
+import { LAW_PRESETS, generateConflictFreeSchedule } from '../utils/evaluation';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from '../firebase';
+
+const STORAGE_KEY = 'khipuescolar_state_v3';
+const BROADCAST_CHANNEL_NAME = 'khipuescolar_realtime_sync_v3';
+
+function cleanStr(val: string | undefined, maxLen: number, fallback = ''): string {
+  const s = (val ?? fallback).trim();
+  return s.slice(0, maxLen);
+}
+
+interface SchoolContextValue {
+  state: SchoolState;
+  lastSyncAt: string;
+  authReady: boolean;
+  firebaseUser: User | null;
+  cloudConnected: boolean;
+  cloudHasData: boolean;
+  cloudSyncing: boolean;
+  signInGoogle: () => Promise<User>;
+  signOutGoogle: () => Promise<void>;
+  syncInitialDataToFirestore: () => Promise<void>;
+  setActivePeriod: (periodId: string) => void;
+  updateEvaluationModel: (model: EvaluationModel) => void;
+  applyLawPreset: (presetId: LawPresetId) => void;
+  addCourse: (course: Omit<Course, 'id' | 'order'>) => void;
+  addSubject: (subject: Omit<Subject, 'id'>) => void;
+  assignSubjectTeacher: (subjectId: string, teacherId: string, weeklyHours?: number) => void;
+  addTeacher: (teacher: Omit<TeacherProfile, 'id'>) => void;
+  addStudent: (student: Omit<Student, 'id'>) => void;
+  updateStudent: (student: Student) => void;
+  regenerateCourseSchedule: (courseId: string) => {
+    unplacedHours: { subjectName: string; remaining: number }[];
+  };
+  updateScheduleSlot: (
+    courseId: string,
+    day: DayOfWeek,
+    blockIndex: number,
+    subjectId: string | null
+  ) => void;
+  createActivity: (activity: Omit<Activity, 'id' | 'createdAt'>) => void;
+  toggleActivityPublished: (activityId: string) => void;
+  deleteActivity: (activityId: string) => void;
+  upsertGrade: (
+    studentId: string,
+    activityId: string,
+    score: number | null,
+    observation?: string
+  ) => void;
+  toggleStudentSubmission: (studentId: string, activityId: string) => void;
+  markAttendance: (
+    courseId: string,
+    studentId: string,
+    date: string,
+    status: AttendanceStatus,
+    note?: string
+  ) => void;
+  markCourseAllPresent: (courseId: string, date: string) => void;
+  submitParentJustification: (
+    courseId: string,
+    studentId: string,
+    date: string,
+    justificationText: string
+  ) => void;
+  approveJustification: (recordId: string) => void;
+  resetDemoData: () => void;
+}
+
+const SchoolContext = createContext<SchoolContextValue | null>(null);
+
+function loadInitialState(): SchoolState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SchoolState;
+      if (
+        parsed &&
+        Array.isArray(parsed.courses) &&
+        Array.isArray(parsed.teachers) &&
+        Array.isArray(parsed.students)
+      ) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage parse failures
+  }
+  return INITIAL_SCHOOL_STATE;
+}
+
+export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<SchoolState>(loadInitialState);
+  const [lastSyncAt, setLastSyncAt] = useState<string>(() => new Date().toISOString());
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudHasData, setCloudHasData] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const persistLocalAndBroadcast = useCallback((next: SchoolState) => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota errors
+    }
+    setLastSyncAt(new Date().toISOString());
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      channel.postMessage({ type: 'STATE_SYNC', payload: next });
+      channel.close();
+    }
+  }, []);
+
+  const commitLocal = useCallback(
+    (updater: (prev: SchoolState) => SchoolState) => {
+      setState((prev) => {
+        const next = updater(prev);
+        persistLocalAndBroadcast(next);
+        return next;
+      });
+    },
+    [persistLocalAndBroadcast]
+  );
+
+  // Firebase Auth Readiness Gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Ensure root school doc exists before writing subcollections
+  const ensureSchoolRootDoc = useCallback(
+    async (uid: string, snapshotState: SchoolState) => {
+      const rootPath = `schools/${uid}`;
+      try {
+        const snap = await getDoc(doc(db, 'schools', uid));
+        if (!snap.exists()) {
+          await setDoc(doc(db, 'schools', uid), {
+            institutionName: cleanStr(snapshotState.institutionName, 160),
+            academicYear: cleanStr(snapshotState.academicYear, 32),
+            activePeriodId: cleanStr(snapshotState.activePeriodId, 64),
+            evaluationModel: snapshotState.evaluationModel,
+            periods: snapshotState.periods.slice(0, 6),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setCloudHasData(true);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, rootPath);
+      }
+    },
+    []
+  );
+
+  // Attach bounded Firestore real-time listeners once authenticated
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) {
+      setCloudHasData(false);
+      return;
+    }
+
+    const uid = firebaseUser.uid;
+    const unsubs: (() => void)[] = [];
+
+    // Check root school document first
+    const schoolDocRef = doc(db, 'schools', uid);
+    unsubs.push(
+      onSnapshot(
+        schoolDocRef,
+        (docSnap) => {
+          if (docSnap.exists()) {
+            setCloudHasData(true);
+            const data = docSnap.data();
+            setState((prev) => {
+              const next: SchoolState = {
+                ...prev,
+                institutionName: data.institutionName ?? prev.institutionName,
+                academicYear: data.academicYear ?? prev.academicYear,
+                activePeriodId: data.activePeriodId ?? prev.activePeriodId,
+                evaluationModel: data.evaluationModel ?? prev.evaluationModel,
+                periods: Array.isArray(data.periods) ? data.periods : prev.periods,
+              };
+              persistLocalAndBroadcast(next);
+              return next;
+            });
+          } else {
+            setCloudHasData(false);
+          }
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.GET, `schools/${uid}`);
+        }
+      )
+    );
+
+    const subscribeSubcollection = <T,>(
+      subName: string,
+      maxDocs: number,
+      applyItems: (items: T[]) => void
+    ) => {
+      const path = `schools/${uid}/${subName}`;
+      const q = query(
+        collection(db, 'schools', uid, subName),
+        where('ownerId', '==', uid),
+        limit(maxDocs)
+      );
+      const unsub = onSnapshot(
+        q,
+        (snapshot) => {
+          if (snapshot.empty) return;
+          const items = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data(),
+          })) as T[];
+          applyItems(items);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
+      );
+      unsubs.push(unsub);
+    };
+
+    subscribeSubcollection<Course>('courses', 50, (items) => {
+      const sorted = [...items].sort((a, b) => a.order - b.order);
+      setState((prev) => ({ ...prev, courses: sorted }));
+    });
+
+    subscribeSubcollection<Subject>('subjects', 150, (items) => {
+      setState((prev) => ({ ...prev, subjects: items }));
+    });
+
+    subscribeSubcollection<TeacherProfile>('teachers', 50, (items) => {
+      setState((prev) => {
+        // Reattach local test password for cedula verification if omitted from cloud doc
+        const merged = items.map((t) => ({
+          ...t,
+          password: t.password || t.cedula,
+        }));
+        return { ...prev, teachers: merged };
+      });
+    });
+
+    subscribeSubcollection<Student>('students', 200, (items) => {
+      setState((prev) => ({ ...prev, students: items }));
+    });
+
+    subscribeSubcollection<ScheduleSlot>('scheduleSlots', 300, (items) => {
+      setState((prev) => ({ ...prev, schedule: items }));
+    });
+
+    subscribeSubcollection<Activity>('activities', 200, (items) => {
+      setState((prev) => ({ ...prev, activities: items }));
+    });
+
+    subscribeSubcollection<GradeEntry>('grades', 400, (items) => {
+      setState((prev) => ({ ...prev, grades: items }));
+    });
+
+    subscribeSubcollection<AttendanceRecord>('attendance', 300, (items) => {
+      setState((prev) => ({ ...prev, attendance: items }));
+    });
+
+    subscribeSubcollection<RealtimeEvent>('realtimeEvents', 35, (items) => {
+      const sorted = [...items].sort((a, b) =>
+        (b.timestamp ?? '').localeCompare(a.timestamp ?? '')
+      );
+      setState((prev) => ({ ...prev, realtimeEvents: sorted }));
+    });
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, firebaseUser, persistLocalAndBroadcast]);
+
+  // Cross-tab BroadcastChannel sync for instant local updates too
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      channel.onmessage = (event) => {
+        if (event.data?.type === 'STATE_SYNC' && event.data.payload) {
+          setState(event.data.payload as SchoolState);
+          setLastSyncAt(new Date().toISOString());
+        }
+      };
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          setState(JSON.parse(e.newValue) as SchoolState);
+          setLastSyncAt(new Date().toISOString());
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    return () => {
+      channel?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const syncInitialDataToFirestore = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const uid = firebaseUser.uid;
+    const current = stateRef.current;
+    setCloudSyncing(true);
+
+    try {
+      await ensureSchoolRootDoc(uid, current);
+
+      // Write collections in clean 350-op batches
+      type Op = { path: [string, string, string, string]; data: Record<string, unknown> };
+      const ops: Op[] = [];
+
+      for (const t of current.teachers) {
+        ops.push({
+          path: ['schools', uid, 'teachers', t.id],
+          data: {
+            cedula: cleanStr(t.cedula, 10),
+            fullName: cleanStr(t.fullName, 120),
+            title: cleanStr(t.title, 120),
+            specialty: cleanStr(t.specialty, 160),
+            roles: t.roles,
+            ...(t.avatarUrl ? { avatarUrl: cleanStr(t.avatarUrl, 300) } : {}),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const c of current.courses) {
+        ops.push({
+          path: ['schools', uid, 'courses', c.id],
+          data: {
+            order: c.order,
+            name: cleanStr(c.name, 80),
+            shortName: cleanStr(c.shortName, 40),
+            level: cleanStr(c.level, 80),
+            stage: c.stage,
+            parallel: cleanStr(c.parallel, 10),
+            tutorName: cleanStr(c.tutorName, 120),
+            classroom: cleanStr(c.classroom, 80),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const s of current.subjects) {
+        ops.push({
+          path: ['schools', uid, 'subjects', s.id],
+          data: {
+            courseId: s.courseId,
+            name: cleanStr(s.name, 100),
+            shortCode: cleanStr(s.shortCode, 10),
+            teacherId: s.teacherId,
+            teacherName: cleanStr(s.teacherName, 120),
+            weeklyHours: s.weeklyHours,
+            accentColor: cleanStr(s.accentColor, 24, '#1d4ed8'),
+            illustrationType: s.illustrationType,
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const st of current.students) {
+        ops.push({
+          path: ['schools', uid, 'students', st.id],
+          data: {
+            code: cleanStr(st.code, 40),
+            fullName: cleanStr(st.fullName, 120),
+            courseId: st.courseId,
+            guardianName: cleanStr(st.guardianName, 120),
+            guardianRelation: cleanStr(st.guardianRelation, 40),
+            guardianPhone: cleanStr(st.guardianPhone, 30),
+            guardianEmail: cleanStr(st.guardianEmail, 120),
+            ...(st.avatarUrl ? { avatarUrl: cleanStr(st.avatarUrl, 300) } : {}),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const act of current.activities) {
+        ops.push({
+          path: ['schools', uid, 'activities', act.id],
+          data: {
+            courseId: act.courseId,
+            subjectId: act.subjectId,
+            periodId: act.periodId,
+            title: cleanStr(act.title, 180),
+            description: cleanStr(act.description, 800),
+            type: act.type,
+            dueDate: cleanStr(act.dueDate, 10),
+            maxScore: act.maxScore,
+            published: act.published,
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const g of current.grades) {
+        const gradeId = `${g.studentId}_${g.activityId}`;
+        ops.push({
+          path: ['schools', uid, 'grades', gradeId],
+          data: {
+            studentId: g.studentId,
+            activityId: g.activityId,
+            score: g.score,
+            ...(g.observation ? { observation: cleanStr(g.observation, 300) } : {}),
+            ...(g.submittedByStudent !== undefined
+              ? { submittedByStudent: g.submittedByStudent }
+              : {}),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const att of current.attendance) {
+        ops.push({
+          path: ['schools', uid, 'attendance', att.id],
+          data: {
+            courseId: att.courseId,
+            studentId: att.studentId,
+            date: cleanStr(att.date, 10),
+            status: att.status,
+            ...(att.note ? { note: cleanStr(att.note, 300) } : {}),
+            ...(att.justificationRequest
+              ? { justificationRequest: cleanStr(att.justificationRequest, 400) }
+              : {}),
+            ...(att.justificationStatus
+              ? { justificationStatus: att.justificationStatus }
+              : {}),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const sl of current.schedule) {
+        ops.push({
+          path: ['schools', uid, 'scheduleSlots', sl.id],
+          data: {
+            courseId: sl.courseId,
+            day: sl.day,
+            blockIndex: sl.blockIndex,
+            subjectId: sl.subjectId,
+            teacherName: cleanStr(sl.teacherName, 120),
+            room: cleanStr(sl.room, 80),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (let i = 0; i < ops.length; i += 350) {
+        const batch = writeBatch(db);
+        const chunk = ops.slice(i, i + 350);
+        for (const item of chunk) {
+          batch.set(doc(db, ...item.path), item.data);
+        }
+        await batch.commit();
+      }
+      setCloudHasData(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `schools/${uid}`);
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [firebaseUser, ensureSchoolRootDoc]);
+
+  // Helper to write a single doc to Firestore if signed in
+  const writeCloudDoc = useCallback(
+    async (subName: string, docId: string, data: Record<string, unknown>, isCreate = true) => {
+      if (!firebaseUser || !firebaseUser.emailVerified) return;
+      const uid = firebaseUser.uid;
+      const path = `schools/${uid}/${subName}/${docId}`;
+      try {
+        await ensureSchoolRootDoc(uid, stateRef.current);
+        if (isCreate) {
+          await setDoc(doc(db, 'schools', uid, subName, docId), {
+            ...data,
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(doc(db, 'schools', uid, subName, docId), {
+            ...data,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, isCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+      }
+    },
+    [firebaseUser, ensureSchoolRootDoc]
+  );
+
+  const pushEvent = (
+    prev: SchoolState,
+    event: Omit<RealtimeEvent, 'id' | 'timestamp'>
+  ): { events: RealtimeEvent[]; newEvent: RealtimeEvent } => {
+    const entry: RealtimeEvent = {
+      ...event,
+      id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+    };
+    return {
+      events: [entry, ...prev.realtimeEvents].slice(0, 35),
+      newEvent: entry,
+    };
+  };
+
+  const setActivePeriod = useCallback(
+    (periodId: string) => {
+      commitLocal((prev) => {
+        const nextPeriods = prev.periods.map((p) => ({ ...p, isActive: p.id === periodId }));
+        if (firebaseUser?.emailVerified) {
+          const uid = firebaseUser.uid;
+          ensureSchoolRootDoc(uid, prev).then(() =>
+            updateDoc(doc(db, 'schools', uid), {
+              activePeriodId: periodId,
+              periods: nextPeriods,
+              updatedAt: serverTimestamp(),
+            }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`))
+          );
+        }
+        return { ...prev, activePeriodId: periodId, periods: nextPeriods };
+      });
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc]
+  );
+
+  const updateEvaluationModel = useCallback(
+    (model: EvaluationModel) => {
+      commitLocal((prev) => {
+        if (firebaseUser?.emailVerified) {
+          const uid = firebaseUser.uid;
+          ensureSchoolRootDoc(uid, prev).then(() =>
+            updateDoc(doc(db, 'schools', uid), {
+              evaluationModel: model,
+              updatedAt: serverTimestamp(),
+            }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`))
+          );
+        }
+        return { ...prev, evaluationModel: model };
+      });
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc]
+  );
+
+  const applyLawPreset = useCallback(
+    (presetId: LawPresetId) => {
+      updateEvaluationModel(LAW_PRESETS[presetId]);
+    },
+    [updateEvaluationModel]
+  );
+
+  const addCourse = useCallback(
+    (course: Omit<Course, 'id' | 'order'>) => {
+      const id = `cur-${Date.now()}`;
+      commitLocal((prev) => {
+        const newCourse: Course = { ...course, id, order: prev.courses.length + 1 };
+        writeCloudDoc('courses', id, {
+          order: newCourse.order,
+          name: cleanStr(newCourse.name, 80),
+          shortName: cleanStr(newCourse.shortName, 40),
+          level: cleanStr(newCourse.level, 80),
+          stage: newCourse.stage,
+          parallel: cleanStr(newCourse.parallel, 10),
+          tutorName: cleanStr(newCourse.tutorName, 120),
+          classroom: cleanStr(newCourse.classroom, 80),
+        });
+        return { ...prev, courses: [...prev.courses, newCourse] };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const addSubject = useCallback(
+    (subject: Omit<Subject, 'id'>) => {
+      const id = `sub-${Date.now()}`;
+      commitLocal((prev) => {
+        const newSub: Subject = { ...subject, id };
+        writeCloudDoc('subjects', id, {
+          courseId: newSub.courseId,
+          name: cleanStr(newSub.name, 100),
+          shortCode: cleanStr(newSub.shortCode, 10),
+          teacherId: newSub.teacherId,
+          teacherName: cleanStr(newSub.teacherName, 120),
+          weeklyHours: newSub.weeklyHours,
+          accentColor: cleanStr(newSub.accentColor, 24, '#1d4ed8'),
+          illustrationType: newSub.illustrationType,
+        });
+        return { ...prev, subjects: [...prev.subjects, newSub] };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const assignSubjectTeacher = useCallback(
+    (subjectId: string, teacherId: string, weeklyHours?: number) => {
+      commitLocal((prev) => {
+        const teacher = prev.teachers.find((t) => t.id === teacherId);
+        const targetSub = prev.subjects.find((s) => s.id === subjectId);
+        if (!teacher || !targetSub) return prev;
+        const nextHours = weeklyHours ?? targetSub.weeklyHours;
+
+        if (cloudHasData) {
+          writeCloudDoc(
+            'subjects',
+            subjectId,
+            {
+              teacherId: teacher.id,
+              teacherName: cleanStr(teacher.fullName, 120),
+              weeklyHours: nextHours,
+            },
+            false
+          );
+        }
+
+        return {
+          ...prev,
+          subjects: prev.subjects.map((sub) =>
+            sub.id === subjectId
+              ? {
+                  ...sub,
+                  teacherId: teacher.id,
+                  teacherName: teacher.fullName,
+                  weeklyHours: nextHours,
+                }
+              : sub
+          ),
+          schedule: prev.schedule.map((slot) =>
+            slot.subjectId === subjectId
+              ? { ...slot, teacherName: teacher.fullName }
+              : slot
+          ),
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc, cloudHasData]
+  );
+
+  const addTeacher = useCallback(
+    (teacher: Omit<TeacherProfile, 'id'>) => {
+      const id = `tch-${Date.now()}`;
+      commitLocal((prev) => {
+        const newT: TeacherProfile = { ...teacher, id };
+        writeCloudDoc('teachers', id, {
+          cedula: cleanStr(newT.cedula, 10),
+          fullName: cleanStr(newT.fullName, 120),
+          title: cleanStr(newT.title, 120),
+          specialty: cleanStr(newT.specialty, 160),
+          roles: newT.roles,
+        });
+        return { ...prev, teachers: [...prev.teachers, newT] };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const addStudent = useCallback(
+    (student: Omit<Student, 'id'>) => {
+      const id = `stu-${Date.now()}`;
+      commitLocal((prev) => {
+        const newStu: Student = { ...student, id };
+        writeCloudDoc('students', id, {
+          code: cleanStr(newStu.code, 40),
+          fullName: cleanStr(newStu.fullName, 120),
+          courseId: newStu.courseId,
+          guardianName: cleanStr(newStu.guardianName, 120),
+          guardianRelation: cleanStr(newStu.guardianRelation, 40),
+          guardianPhone: cleanStr(newStu.guardianPhone, 30),
+          guardianEmail: cleanStr(newStu.guardianEmail, 120),
+        });
+        return { ...prev, students: [...prev.students, newStu] };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const updateStudent = useCallback(
+    (student: Student) => {
+      commitLocal((prev) => {
+        if (cloudHasData) {
+          writeCloudDoc(
+            'students',
+            student.id,
+            {
+              fullName: cleanStr(student.fullName, 120),
+              courseId: student.courseId,
+              guardianName: cleanStr(student.guardianName, 120),
+              guardianRelation: cleanStr(student.guardianRelation, 40),
+              guardianPhone: cleanStr(student.guardianPhone, 30),
+              guardianEmail: cleanStr(student.guardianEmail, 120),
+            },
+            false
+          );
+        }
+        return {
+          ...prev,
+          students: prev.students.map((s) => (s.id === student.id ? student : s)),
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc, cloudHasData]
+  );
+
+  const regenerateCourseSchedule = useCallback(
+    (courseId: string) => {
+      let unplacedResult: { subjectName: string; remaining: number }[] = [];
+      commitLocal((prev) => {
+        const course = prev.courses.find((c) => c.id === courseId);
+        if (!course) return prev;
+        const courseSubjects = prev.subjects.filter((s) => s.courseId === courseId);
+        const otherSlots = prev.schedule.filter((s) => s.courseId !== courseId);
+        const { slots, unplacedHours } = generateConflictFreeSchedule(
+          courseId,
+          course.classroom,
+          courseSubjects,
+          otherSlots
+        );
+        unplacedResult = unplacedHours;
+
+        if (firebaseUser?.emailVerified) {
+          const uid = firebaseUser.uid;
+          ensureSchoolRootDoc(uid, prev).then(async () => {
+            const batch = writeBatch(db);
+            for (const sl of slots) {
+              batch.set(doc(db, 'schools', uid, 'scheduleSlots', sl.id), {
+                courseId: sl.courseId,
+                day: sl.day,
+                blockIndex: sl.blockIndex,
+                subjectId: sl.subjectId,
+                teacherName: cleanStr(sl.teacherName, 120),
+                room: cleanStr(sl.room, 80),
+                ownerId: uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/scheduleSlots`));
+        }
+
+        const { events } = pushEvent(prev, {
+          targetStudentId: 'all',
+          courseId,
+          category: 'horario',
+          title: `Horario actualizado · ${course.name}`,
+          detail: `Distribución semanal sin choques docentes (${slots.length} horas asignadas).`,
+        });
+
+        return {
+          ...prev,
+          schedule: [...otherSlots, ...slots],
+          realtimeEvents: events,
+        };
+      });
+      return { unplacedHours: unplacedResult };
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc]
+  );
+
+  const updateScheduleSlot = useCallback(
+    (courseId: string, day: DayOfWeek, blockIndex: number, subjectId: string | null) => {
+      commitLocal((prev) => {
+        const slotId = `slot-${courseId}-${day}-${blockIndex}`;
+        const filtered = prev.schedule.filter(
+          (s) => !(s.courseId === courseId && s.day === day && s.blockIndex === blockIndex)
+        );
+        if (!subjectId) {
+          if (firebaseUser?.emailVerified) {
+            const uid = firebaseUser.uid;
+            deleteDoc(doc(db, 'schools', uid, 'scheduleSlots', slotId)).catch(() => {});
+          }
+          return { ...prev, schedule: filtered };
+        }
+        const subject = prev.subjects.find((s) => s.id === subjectId);
+        const course = prev.courses.find((c) => c.id === courseId);
+        if (!subject || !course) return prev;
+        const newSlot: ScheduleSlot = {
+          id: slotId,
+          courseId,
+          day,
+          blockIndex,
+          subjectId: subject.id,
+          teacherName: subject.teacherName,
+          room: course.classroom,
+        };
+        writeCloudDoc('scheduleSlots', slotId, {
+          courseId,
+          day,
+          blockIndex,
+          subjectId: subject.id,
+          teacherName: cleanStr(subject.teacherName, 120),
+          room: cleanStr(course.classroom, 80),
+        });
+        const { events } = pushEvent(prev, {
+          targetStudentId: 'all',
+          courseId,
+          category: 'horario',
+          title: `Cambio de horario · ${course.name}`,
+          detail: `${day} · ${subject.name} con ${subject.teacherName}.`,
+        });
+        return {
+          ...prev,
+          schedule: [...filtered, newSlot],
+          realtimeEvents: events,
+        };
+      });
+    },
+    [commitLocal, firebaseUser, writeCloudDoc]
+  );
+
+  const createActivity = useCallback(
+    (activity: Omit<Activity, 'id' | 'createdAt'>) => {
+      const id = `act-${Date.now()}`;
+      const now = new Date().toISOString().slice(0, 10);
+      commitLocal((prev) => {
+        const subject = prev.subjects.find((s) => s.id === activity.subjectId);
+        const newAct: Activity = { ...activity, id, createdAt: now };
+        writeCloudDoc('activities', id, {
+          courseId: newAct.courseId,
+          subjectId: newAct.subjectId,
+          periodId: newAct.periodId,
+          title: cleanStr(newAct.title, 180),
+          description: cleanStr(newAct.description, 800),
+          type: newAct.type,
+          dueDate: cleanStr(newAct.dueDate, 10),
+          maxScore: newAct.maxScore,
+          published: newAct.published,
+        });
+
+        let nextEvents = prev.realtimeEvents;
+        if (activity.published) {
+          const pushed = pushEvent(prev, {
+            targetStudentId: 'all',
+            courseId: activity.courseId,
+            category: 'tarea',
+            title: `Nueva actividad en ${subject?.name ?? 'Asignatura'}`,
+            detail: `${activity.title} · Fecha límite: ${activity.dueDate}`,
+          });
+          nextEvents = pushed.events;
+          writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
+            targetStudentId: pushed.newEvent.targetStudentId,
+            courseId: pushed.newEvent.courseId,
+            category: pushed.newEvent.category,
+            title: cleanStr(pushed.newEvent.title, 160),
+            detail: cleanStr(pushed.newEvent.detail, 300),
+          });
+        }
+
+        return {
+          ...prev,
+          activities: [newAct, ...prev.activities],
+          realtimeEvents: nextEvents,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const toggleActivityPublished = useCallback(
+    (activityId: string) => {
+      commitLocal((prev) => {
+        const target = prev.activities.find((a) => a.id === activityId);
+        if (target && cloudHasData) {
+          writeCloudDoc('activities', activityId, { published: !target.published }, false);
+        }
+        return {
+          ...prev,
+          activities: prev.activities.map((a) =>
+            a.id === activityId ? { ...a, published: !a.published } : a
+          ),
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc, cloudHasData]
+  );
+
+  const deleteActivity = useCallback(
+    (activityId: string) => {
+      commitLocal((prev) => {
+        if (firebaseUser?.emailVerified) {
+          deleteDoc(doc(db, 'schools', firebaseUser.uid, 'activities', activityId)).catch(() => {});
+        }
+        return {
+          ...prev,
+          activities: prev.activities.filter((a) => a.id !== activityId),
+          grades: prev.grades.filter((g) => g.activityId !== activityId),
+        };
+      });
+    },
+    [commitLocal, firebaseUser]
+  );
+
+  const upsertGrade = useCallback(
+    (studentId: string, activityId: string, score: number | null, observation?: string) => {
+      commitLocal((prev) => {
+        const now = new Date().toISOString().slice(0, 10);
+        const existingIdx = prev.grades.findIndex(
+          (g) => g.studentId === studentId && g.activityId === activityId
+        );
+        const updatedGrades = [...prev.grades];
+        const prevEntry = existingIdx >= 0 ? updatedGrades[existingIdx] : undefined;
+        const nextEntry: GradeEntry = {
+          studentId,
+          activityId,
+          score,
+          observation: observation ?? prevEntry?.observation,
+          submittedByStudent: prevEntry?.submittedByStudent,
+          updatedAt: now,
+        };
+
+        if (existingIdx >= 0) {
+          updatedGrades[existingIdx] = nextEntry;
+        } else {
+          updatedGrades.push(nextEntry);
+        }
+
+        const gradeDocId = `${studentId}_${activityId}`;
+        writeCloudDoc('grades', gradeDocId, {
+          studentId,
+          activityId,
+          score,
+          ...(nextEntry.observation
+            ? { observation: cleanStr(nextEntry.observation, 300) }
+            : {}),
+          ...(nextEntry.submittedByStudent !== undefined
+            ? { submittedByStudent: nextEntry.submittedByStudent }
+            : {}),
+        });
+
+        const act = prev.activities.find((a) => a.id === activityId);
+        const subj = prev.subjects.find((s) => s.id === act?.subjectId);
+        let events = prev.realtimeEvents;
+        if (score !== null && act) {
+          const pushed = pushEvent(prev, {
+            targetStudentId: studentId,
+            courseId: act.courseId,
+            category: 'nota',
+            title: `Nota registrada en ${subj?.name ?? 'Materia'}`,
+            detail: `${act.title}: ${score.toFixed(2)} / ${act.maxScore}`,
+          });
+          events = pushed.events;
+          writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
+            targetStudentId: pushed.newEvent.targetStudentId,
+            courseId: pushed.newEvent.courseId,
+            category: pushed.newEvent.category,
+            title: cleanStr(pushed.newEvent.title, 160),
+            detail: cleanStr(pushed.newEvent.detail, 300),
+          });
+        }
+
+        return {
+          ...prev,
+          grades: updatedGrades,
+          realtimeEvents: events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const toggleStudentSubmission = useCallback(
+    (studentId: string, activityId: string) => {
+      commitLocal((prev) => {
+        const now = new Date().toISOString().slice(0, 10);
+        const existingIdx = prev.grades.findIndex(
+          (g) => g.studentId === studentId && g.activityId === activityId
+        );
+        const updatedGrades = [...prev.grades];
+        let nextSubmitted = true;
+        if (existingIdx >= 0) {
+          nextSubmitted = !updatedGrades[existingIdx].submittedByStudent;
+          updatedGrades[existingIdx] = {
+            ...updatedGrades[existingIdx],
+            submittedByStudent: nextSubmitted,
+            updatedAt: now,
+          };
+        } else {
+          updatedGrades.push({
+            studentId,
+            activityId,
+            score: null,
+            submittedByStudent: true,
+            updatedAt: now,
+          });
+        }
+
+        const entry = updatedGrades[existingIdx >= 0 ? existingIdx : updatedGrades.length - 1];
+        writeCloudDoc('grades', `${studentId}_${activityId}`, {
+          studentId,
+          activityId,
+          score: entry.score,
+          submittedByStudent: nextSubmitted,
+        });
+
+        const act = prev.activities.find((a) => a.id === activityId);
+        const student = prev.students.find((s) => s.id === studentId);
+        let events = prev.realtimeEvents;
+        if (nextSubmitted && act && student) {
+          const pushed = pushEvent(prev, {
+            targetStudentId: studentId,
+            courseId: act.courseId,
+            category: 'tarea',
+            title: `Entrega enviada por estudiante`,
+            detail: `${student.fullName} marcó como entregada "${act.title}".`,
+          });
+          events = pushed.events;
+        }
+
+        return {
+          ...prev,
+          grades: updatedGrades,
+          realtimeEvents: events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const markAttendance = useCallback(
+    (
+      courseId: string,
+      studentId: string,
+      date: string,
+      status: AttendanceStatus,
+      note?: string
+    ) => {
+      commitLocal((prev) => {
+        const id = `att-${studentId}-${date}`;
+        const existingIdx = prev.attendance.findIndex((r) => r.id === id);
+        const nextRecord: AttendanceRecord = {
+          id,
+          courseId,
+          studentId,
+          date,
+          status,
+          note: note ?? (existingIdx >= 0 ? prev.attendance[existingIdx].note : undefined),
+          justificationRequest:
+            existingIdx >= 0 ? prev.attendance[existingIdx].justificationRequest : undefined,
+          justificationStatus:
+            existingIdx >= 0 ? prev.attendance[existingIdx].justificationStatus : undefined,
+          updatedAt: new Date().toISOString(),
+        };
+
+        const nextAttendance = [...prev.attendance];
+        if (existingIdx >= 0) {
+          nextAttendance[existingIdx] = nextRecord;
+        } else {
+          nextAttendance.unshift(nextRecord);
+        }
+
+        writeCloudDoc('attendance', id, {
+          courseId,
+          studentId,
+          date: cleanStr(date, 10),
+          status,
+          ...(nextRecord.note ? { note: cleanStr(nextRecord.note, 300) } : {}),
+          ...(nextRecord.justificationRequest
+            ? { justificationRequest: cleanStr(nextRecord.justificationRequest, 400) }
+            : {}),
+          ...(nextRecord.justificationStatus
+            ? { justificationStatus: nextRecord.justificationStatus }
+            : {}),
+        });
+
+        const statusLabels: Record<AttendanceStatus, string> = {
+          presente: 'Asistencia confirmada (Presente)',
+          atraso: 'Atraso registrado',
+          justificada: 'Falta justificada',
+          injustificada: 'Falta injustificada registrada',
+        };
+
+        const pushed = pushEvent(prev, {
+          targetStudentId: studentId,
+          courseId,
+          category: 'asistencia',
+          title: statusLabels[status],
+          detail: `Fecha ${date}${note ? ` · ${note}` : ''}`,
+        });
+
+        return {
+          ...prev,
+          attendance: nextAttendance,
+          realtimeEvents: pushed.events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const markCourseAllPresent = useCallback(
+    (courseId: string, date: string) => {
+      commitLocal((prev) => {
+        const courseStudents = prev.students.filter((s) => s.courseId === courseId);
+        const nextAttendance = [...prev.attendance];
+        for (const student of courseStudents) {
+          const id = `att-${student.id}-${date}`;
+          const idx = nextAttendance.findIndex((r) => r.id === id);
+          const rec: AttendanceRecord = {
+            id,
+            courseId,
+            studentId: student.id,
+            date,
+            status: 'presente',
+            updatedAt: new Date().toISOString(),
+          };
+          if (idx >= 0) {
+            nextAttendance[idx] = {
+              ...nextAttendance[idx],
+              status: 'presente',
+              updatedAt: rec.updatedAt,
+            };
+          } else {
+            nextAttendance.unshift(rec);
+          }
+          writeCloudDoc('attendance', id, {
+            courseId,
+            studentId: student.id,
+            date: cleanStr(date, 10),
+            status: 'presente',
+          });
+        }
+        const pushed = pushEvent(prev, {
+          targetStudentId: 'all',
+          courseId,
+          category: 'asistencia',
+          title: 'Asistencia diaria registrada',
+          detail: `Nómina completa marcada como Presente (${date}).`,
+        });
+        return {
+          ...prev,
+          attendance: nextAttendance,
+          realtimeEvents: pushed.events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const submitParentJustification = useCallback(
+    (courseId: string, studentId: string, date: string, justificationText: string) => {
+      commitLocal((prev) => {
+        const id = `att-${studentId}-${date}`;
+        const existingIdx = prev.attendance.findIndex((r) => r.id === id);
+        const nextAttendance = [...prev.attendance];
+        const base: AttendanceRecord =
+          existingIdx >= 0
+            ? nextAttendance[existingIdx]
+            : {
+                id,
+                courseId,
+                studentId,
+                date,
+                status: 'injustificada',
+                updatedAt: new Date().toISOString(),
+              };
+        const updated: AttendanceRecord = {
+          ...base,
+          justificationRequest: justificationText,
+          justificationStatus: 'pendiente',
+          updatedAt: new Date().toISOString(),
+        };
+        if (existingIdx >= 0) {
+          nextAttendance[existingIdx] = updated;
+        } else {
+          nextAttendance.unshift(updated);
+        }
+
+        writeCloudDoc('attendance', id, {
+          courseId,
+          studentId,
+          date: cleanStr(date, 10),
+          status: updated.status,
+          justificationRequest: cleanStr(justificationText, 400),
+          justificationStatus: 'pendiente',
+        });
+
+        const student = prev.students.find((s) => s.id === studentId);
+        const pushed = pushEvent(prev, {
+          targetStudentId: studentId,
+          courseId,
+          category: 'justificacion',
+          title: 'Justificación enviada por representante',
+          detail: `${student?.fullName ?? 'Estudiante'} (${date}): "${justificationText}"`,
+        });
+
+        return {
+          ...prev,
+          attendance: nextAttendance,
+          realtimeEvents: pushed.events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const approveJustification = useCallback(
+    (recordId: string) => {
+      commitLocal((prev) => {
+        const target = prev.attendance.find((r) => r.id === recordId);
+        if (!target) return prev;
+        const nextNote = target.justificationRequest
+          ? `Justificada: ${target.justificationRequest}`
+          : target.note;
+
+        writeCloudDoc('attendance', recordId, {
+          courseId: target.courseId,
+          studentId: target.studentId,
+          date: target.date,
+          status: 'justificada',
+          justificationStatus: 'aprobada',
+          ...(target.justificationRequest
+            ? { justificationRequest: cleanStr(target.justificationRequest, 400) }
+            : {}),
+          ...(nextNote ? { note: cleanStr(nextNote, 300) } : {}),
+        });
+
+        const pushed = pushEvent(prev, {
+          targetStudentId: target.studentId,
+          courseId: target.courseId,
+          category: 'asistencia',
+          title: 'Justificación aprobada por Inspección',
+          detail: `Registro del ${target.date} actualizado a Falta Justificada.`,
+        });
+
+        return {
+          ...prev,
+          attendance: prev.attendance.map((r) =>
+            r.id === recordId
+              ? {
+                  ...r,
+                  status: 'justificada',
+                  justificationStatus: 'aprobada',
+                  note: nextNote,
+                  updatedAt: new Date().toISOString(),
+                }
+              : r
+          ),
+          realtimeEvents: pushed.events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const resetDemoData = useCallback(() => {
+    persistLocalAndBroadcast(INITIAL_SCHOOL_STATE);
+    setState(INITIAL_SCHOOL_STATE);
+  }, [persistLocalAndBroadcast]);
+
+  return (
+    <SchoolContext.Provider
+      value={{
+        state,
+        lastSyncAt,
+        authReady,
+        firebaseUser,
+        cloudConnected: Boolean(firebaseUser && firebaseUser.emailVerified),
+        cloudHasData,
+        cloudSyncing,
+        signInGoogle: signInWithGooglePopup,
+        signOutGoogle: signOutFirebase,
+        syncInitialDataToFirestore,
+        setActivePeriod,
+        updateEvaluationModel,
+        applyLawPreset,
+        addCourse,
+        addSubject,
+        assignSubjectTeacher,
+        addTeacher,
+        addStudent,
+        updateStudent,
+        regenerateCourseSchedule,
+        updateScheduleSlot,
+        createActivity,
+        toggleActivityPublished,
+        deleteActivity,
+        upsertGrade,
+        toggleStudentSubmission,
+        markAttendance,
+        markCourseAllPresent,
+        submitParentJustification,
+        approveJustification,
+        resetDemoData,
+      }}
+    >
+      {children}
+    </SchoolContext.Provider>
+  );
+};
+
+export function useSchool(): SchoolContextValue {
+  const ctx = useContext(SchoolContext);
+  if (!ctx) {
+    throw new Error('useSchool debe usarse dentro de SchoolProvider');
+  }
+  return ctx;
+}

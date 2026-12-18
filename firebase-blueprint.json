@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "School": {
+      "title": "School",
+      "description": "Configuración institucional, periodos académicos y modelo de evaluación legal.",
+      "type": "object",
+      "properties": {
+        "institutionName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "activePeriodId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "evaluationModel": { "type": "object" },
+        "periods": { "type": "array" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["institutionName", "academicYear", "activePeriodId", "evaluationModel", "periods", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "Perfil docente o de coordinación académica.",
+      "type": "object",
+      "properties": {
+        "cedula": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{10}$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "specialty": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "roles": { "type": "array" },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cedula", "fullName", "title", "specialty", "roles", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Paralelo escolar desde 1.º EGB hasta 3.º BGU.",
+      "type": "object",
+      "properties": {
+        "order": { "type": "number" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shortName": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "level": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "stage": { "type": "string", "enum": ["egb_inicial_media", "egb_superior_bgu"] },
+        "parallel": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "tutorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "classroom": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["order", "name", "shortName", "level", "stage", "parallel", "tutorName", "classroom", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Asignatura y carga horaria asignada a un docente.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "shortCode": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "weeklyHours": { "type": "number" },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "illustrationType": { "type": "string", "enum": ["computacion", "robotica", "matematica", "lengua", "ciencias", "general"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "name", "shortCode", "teacherId", "teacherName", "weeklyHours", "accentColor", "illustrationType", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Estudiante matriculado y datos de su representante legal (PII).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardianName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "guardianRelation": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "guardianPhone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "guardianEmail": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "fullName", "courseId", "guardianName", "guardianRelation", "guardianPhone", "guardianEmail", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ScheduleSlot": {
+      "title": "ScheduleSlot",
+      "description": "Bloque horario asignado a un curso.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "day": { "type": "string", "enum": ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes"] },
+        "blockIndex": { "type": "number" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "room": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "day", "blockIndex", "subjectId", "teacherName", "room", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Tarea, lección, taller, proyecto o examen sumativo.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 800 },
+        "type": { "type": "string", "enum": ["tarea", "leccion", "taller", "proyecto", "examen"] },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "maxScore": { "type": "number" },
+        "published": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "subjectId", "periodId", "title", "description", "type", "dueDate", "maxScore", "published", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Grade": {
+      "title": "Grade",
+      "description": "Calificación y estado de entrega por estudiante y actividad.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "score": { "type": "number" },
+        "observation": { "type": "string", "maxLength": 300 },
+        "submittedByStudent": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "activityId", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Registro diario de asistencia y justificaciones.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "status": { "type": "string", "enum": ["presente", "atraso", "justificada", "injustificada"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "justificationRequest": { "type": "string", "maxLength": 400 },
+        "justificationStatus": { "type": "string", "enum": ["pendiente", "aprobada"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "studentId", "date", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "RealtimeEvent": {
+      "title": "RealtimeEvent",
+      "description": "Notificación sincronizada para padres y estudiantes.",
+      "type": "object",
+      "properties": {
+        "targetStudentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["nota", "tarea", "asistencia", "horario", "justificacion"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "detail": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetStudentId", "courseId", "category", "title", "detail", "ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Documento raíz de la institución educativa."
+    },
+    "/schools/{schoolId}/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/Teacher" },
+      "description": "Docentes y coordinadores de la institución."
+    },
+    "/schools/{schoolId}/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Cursos y paralelos académicos."
+    },
+    "/schools/{schoolId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Asignaturas y carga horaria docente."
+    },
+    "/schools/{schoolId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Estudiantes matriculados y datos de contacto del representante."
+    },
+    "/schools/{schoolId}/scheduleSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/ScheduleSlot" },
+      "description": "Bloques del horario semanal."
+    },
+    "/schools/{schoolId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Tareas, lecciones, talleres, proyectos y exámenes."
+    },
+    "/schools/{schoolId}/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/Grade" },
+      "description": "Calificaciones registradas."
+    },
+    "/schools/{schoolId}/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/Attendance" },
+      "description": "Asistencia diaria y justificaciones."
+    },
+    "/schools/{schoolId}/realtimeEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/RealtimeEvent" },
+      "description": "Eventos de sincronización en tiempo real para familias."
+    }
+  }
+}

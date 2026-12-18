@@ -1,0 +1,1031 @@
+import React, { useState } from 'react';
+import {
+  Bell,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  FileCheck2,
+  GraduationCap,
+  Home,
+  Send,
+  UserCheck,
+} from 'lucide-react';
+import { useSchool } from '../context/SchoolContext';
+import {
+  ACTIVITY_TYPE_LABELS,
+  DAYS_OF_WEEK,
+  SCHOOL_TIME_BLOCKS,
+  computeStudentOverallAverage,
+  computeStudentSubjectGrades,
+} from '../utils/evaluation';
+import { DayOfWeek } from '../types/education';
+import { Avatar } from './Avatar';
+
+type MobileTab = 'inicio' | 'tareas' | 'notas' | 'asistencia' | 'horario';
+type FamilyRole = 'alumno' | 'padre';
+
+interface MobileParentStudentAppProps {
+  selectedStudentId: string;
+  onSelectStudent: (studentId: string) => void;
+  onBackToTeacherPortal: () => void;
+}
+
+export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
+  selectedStudentId,
+  onSelectStudent,
+  onBackToTeacherPortal,
+}) => {
+  const {
+    state,
+    lastSyncAt,
+    toggleStudentSubmission,
+    submitParentJustification,
+  } = useSchool();
+
+  const [activeTab, setActiveTab] = useState<MobileTab>('inicio');
+  const [familyRole, setFamilyRole] = useState<FamilyRole>('alumno');
+  const [taskFilter, setTaskFilter] = useState<'pendientes' | 'todas'>('todas');
+  const [expandedSubjectId, setExpandedSubjectId] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<DayOfWeek>('Lunes');
+
+  // Justification sheet state
+  const [justifyingDate, setJustifyingDate] = useState<string | null>(null);
+  const [justificationText, setJustificationText] = useState('');
+  const [justSentMsg, setJustSentMsg] = useState<string | null>(null);
+
+  const student =
+    state.students.find((s) => s.id === selectedStudentId) ?? state.students[0];
+  const course = state.courses.find((c) => c.id === student?.courseId);
+  const courseSubjects = state.subjects.filter((s) => s.courseId === student?.courseId);
+
+  const overall = student
+    ? computeStudentOverallAverage(
+        student.id,
+        student.courseId,
+        state.activePeriodId,
+        state.subjects,
+        state.activities,
+        state.grades,
+        state.evaluationModel
+      )
+    : { average: null, qualitative: null };
+
+  const publishedActivities = state.activities
+    .filter(
+      (a) =>
+        a.courseId === student?.courseId &&
+        a.periodId === state.activePeriodId &&
+        a.published
+    )
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const filteredTasks = publishedActivities.filter((act) => {
+    if (taskFilter === 'todas') return true;
+    const g = state.grades.find(
+      (gr) => gr.studentId === student?.id && gr.activityId === act.id
+    );
+    return !g?.submittedByStudent && (g?.score === null || g?.score === undefined);
+  });
+
+  const studentAttendance = state.attendance
+    .filter((r) => r.studentId === student?.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const attendanceCounts = {
+    presente: studentAttendance.filter((a) => a.status === 'presente').length,
+    atraso: studentAttendance.filter((a) => a.status === 'atraso').length,
+    faltas: studentAttendance.filter(
+      (a) => a.status === 'injustificada' || a.status === 'justificada'
+    ).length,
+  };
+
+  const studentEvents = state.realtimeEvents.filter(
+    (e) =>
+      e.courseId === student?.courseId &&
+      (e.targetStudentId === 'all' || e.targetStudentId === student?.id)
+  );
+
+  const daySlots = state.schedule
+    .filter((sl) => sl.courseId === student?.courseId && sl.day === selectedDay)
+    .sort((a, b) => a.blockIndex - b.blockIndex);
+
+  const handleSendJustification = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!student || !justifyingDate || !justificationText.trim()) return;
+    submitParentJustification(
+      student.courseId,
+      student.id,
+      justifyingDate,
+      justificationText.trim()
+    );
+    setJustifyingDate(null);
+    setJustificationText('');
+    setJustSentMsg('Justificación enviada en tiempo real a Inspección y Docentes.');
+    setTimeout(() => setJustSentMsg(null), 4000);
+  };
+
+  const openSecondTabMobile = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('vista', 'movil');
+    url.searchParams.set('alumno', student.id);
+    // Open via anchor or location hint without window.open if blocked, fallback safely
+    const anchor = document.createElement('a');
+    anchor.href = url.toString();
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.click();
+  };
+
+  // Shared Mobile Viewport Inner UI (used both inside phone frame on desktop & full-bleed on mobile)
+  const MobileAppContent = (
+    <div className="flex flex-col h-full bg-slate-50 text-slate-900 relative">
+      {/* Compact Mobile Top App Bar (<= 56px) */}
+      <div className="h-14 px-4 bg-white/95 backdrop-blur-md border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 sticky top-0 z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Avatar
+            name={
+              familyRole === 'padre' ? student.guardianName : student.fullName
+            }
+            src={
+              familyRole === 'padre'
+                ? '/src/assets/images/avatar_padre_familia_1797552629229.jpg'
+                : student.avatarUrl
+            }
+            size="sm"
+          />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-slate-900 truncate">
+              {familyRole === 'padre' ? student.guardianName : student.fullName}
+            </div>
+            <div className="text-[11px] text-slate-500 truncate">
+              {familyRole === 'padre'
+                ? `Representante · ${student.fullName.split(' ')[0]}`
+                : course?.name}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            setFamilyRole((r) => (r === 'alumno' ? 'padre' : 'alumno'))
+          }
+          className="min-h-[36px] px-2.5 py-1 text-[11px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg whitespace-nowrap shrink-0"
+        >
+          {familyRole === 'alumno' ? 'Modo Alumno' : 'Modo Padre'}
+        </button>
+      </div>
+
+      {/* Scrollable Body Content */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 pb-24 space-y-4">
+        {justSentMsg && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-medium text-emerald-900">
+            {justSentMsg}
+          </div>
+        )}
+
+        {activeTab === 'inicio' && (
+          <div className="space-y-4">
+            {/* Academic Standing Summary */}
+            <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span>
+                  {
+                    state.periods.find((p) => p.id === state.activePeriodId)
+                      ?.shortName
+                  }{' '}
+                  · {course?.name}
+                </span>
+                <span className="font-mono tabular-nums">
+                  Sync{' '}
+                  {new Date(lastSyncAt).toLocaleTimeString('es-EC', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <div className="text-xs text-slate-300">Promedio General</div>
+                  <div className="text-3xl font-semibold tabular-nums mt-0.5">
+                    {overall.average !== null ? overall.average.toFixed(2) : '—'}
+                    <span className="text-sm font-normal text-slate-400">
+                      {' '}
+                      / 10.00
+                    </span>
+                  </div>
+                </div>
+                {overall.qualitative && overall.average !== null && (
+                  <div className="text-right">
+                    <div className="text-xs font-semibold text-blue-300">
+                      {overall.qualitative.code}
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {overall.qualitative.statusText}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-center">
+                <div>
+                  <div className="text-base font-semibold tabular-nums">
+                    {publishedActivities.length}
+                  </div>
+                  <div className="text-[11px] text-slate-400">Actividades</div>
+                </div>
+                <div>
+                  <div className="text-base font-semibold tabular-nums">
+                    {attendanceCounts.presente}
+                  </div>
+                  <div className="text-[11px] text-slate-400">Presentes</div>
+                </div>
+                <div>
+                  <div className="text-base font-semibold tabular-nums">
+                    {attendanceCounts.faltas}
+                  </div>
+                  <div className="text-[11px] text-slate-400">Faltas</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Thumb Action Tiles */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab('tareas')}
+                className="min-h-[68px] p-3.5 bg-white border border-slate-200 rounded-2xl text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+              >
+                <BookOpen className="w-5 h-5 text-blue-700 mb-1.5" />
+                <div className="text-sm font-semibold text-slate-900">
+                  Tareas y Exámenes
+                </div>
+                <div className="text-xs text-slate-500">
+                  Revisar entregas y fechas
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('notas')}
+                className="min-h-[68px] p-3.5 bg-white border border-slate-200 rounded-2xl text-left hover:bg-slate-50 active:scale-[0.99] transition-all"
+              >
+                <GraduationCap className="w-5 h-5 text-blue-700 mb-1.5" />
+                <div className="text-sm font-semibold text-slate-900">
+                  Libreta de Notas
+                </div>
+                <div className="text-xs text-slate-500">
+                  Detalle por ley vigente
+                </div>
+              </button>
+            </div>
+
+            {/* Live Feed */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Avisos en Tiempo Real
+                </h3>
+                <Bell className="w-4 h-4 text-slate-400" />
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {studentEvents.length === 0 ? (
+                  <p className="py-4 text-xs text-slate-500 text-center">
+                    Sin novedades recientes para este estudiante.
+                  </p>
+                ) : (
+                  studentEvents.slice(0, 6).map((evt) => (
+                    <div key={evt.id} className="py-2.5 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">
+                          {evt.title}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
+                          {new Date(evt.timestamp).toLocaleTimeString('es-EC', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">{evt.detail}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'tareas' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-slate-900">
+                Tareas y Evaluaciones
+              </h2>
+              <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setTaskFilter('todas')}
+                  className={`min-h-[32px] px-2.5 text-xs font-medium rounded-md ${
+                    taskFilter === 'todas'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Todas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTaskFilter('pendientes')}
+                  className={`min-h-[32px] px-2.5 text-xs font-medium rounded-md ${
+                    taskFilter === 'pendientes'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Pendientes
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {filteredTasks.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+                  No tienes tareas pendientes en este filtro.
+                </div>
+              ) : (
+                filteredTasks.map((act) => {
+                  const subj = state.subjects.find((s) => s.id === act.subjectId);
+                  const grade = state.grades.find(
+                    (g) => g.studentId === student.id && g.activityId === act.id
+                  );
+                  const isScored =
+                    grade?.score !== null && grade?.score !== undefined;
+
+                  return (
+                    <div
+                      key={act.id}
+                      className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span>
+                          {subj?.name} · {ACTIVITY_TYPE_LABELS[act.type]}
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          Entrega {act.dueDate}
+                        </span>
+                      </div>
+
+                      <div className="text-sm font-semibold text-slate-900">
+                        {act.title}
+                      </div>
+                      <p className="text-xs text-slate-600">{act.description}</p>
+
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
+                        {isScored ? (
+                          <span className="text-xs font-mono font-semibold text-blue-700 tabular-nums">
+                            Calificado: {grade.score!.toFixed(2)} / {act.maxScore}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-500">
+                            {grade?.submittedByStudent
+                              ? 'Entregada · Por calificar'
+                              : 'Sin calificación aún'}
+                          </span>
+                        )}
+
+                        {familyRole === 'alumno' && !isScored && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleStudentSubmission(student.id, act.id)
+                            }
+                            className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                              grade?.submittedByStudent
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-blue-700 text-white border-blue-700'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {grade?.submittedByStudent
+                                ? 'Entregada'
+                                : 'Marcar Entregada'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'notas' && (
+          <div className="space-y-3">
+            <div className="space-y-0.5">
+              <h2 className="text-base font-semibold text-slate-900">
+                Boletín de Notas en Tiempo Real
+              </h2>
+              <p className="text-xs text-slate-500">
+                {state.evaluationModel.lawReferenceName}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              {courseSubjects.map((sub) => {
+                const comp = computeStudentSubjectGrades(
+                  student.id,
+                  sub.id,
+                  state.activePeriodId,
+                  state.activities,
+                  state.grades,
+                  state.evaluationModel
+                );
+                const isExpanded = expandedSubjectId === sub.id;
+                const subjActs = publishedActivities.filter(
+                  (a) => a.subjectId === sub.id
+                );
+
+                return (
+                  <div
+                    key={sub.id}
+                    className="bg-white border border-slate-200 rounded-2xl overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedSubjectId(isExpanded ? null : sub.id)
+                      }
+                      className="w-full min-h-[64px] p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 truncate">
+                          {sub.name}
+                        </div>
+                        <div className="text-xs text-slate-500 truncate">
+                          {sub.teacherName} · {comp.gradedCount} notas
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right tabular-nums">
+                          <div className="text-base font-mono font-semibold text-slate-900">
+                            {comp.finalScore !== null
+                              ? comp.finalScore.toFixed(2)
+                              : '—'}
+                          </div>
+                          <div
+                            className={`text-[11px] font-semibold ${
+                              comp.finalScore === null
+                                ? 'text-slate-400'
+                                : comp.qualitative.tone === 'emerald'
+                                  ? 'text-emerald-700'
+                                  : comp.qualitative.tone === 'blue'
+                                    ? 'text-blue-700'
+                                    : comp.qualitative.tone === 'amber'
+                                      ? 'text-amber-700'
+                                      : 'text-red-700'
+                            }`}
+                          >
+                            {comp.finalScore !== null
+                              ? comp.qualitative.code
+                              : 'Pendiente'}
+                          </div>
+                        </div>
+                        <ChevronRight
+                          className={`w-4 h-4 text-slate-400 transition-transform ${
+                            isExpanded ? 'rotate-90' : ''
+                          }`}
+                        />
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-2.5 bg-slate-50/50">
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="p-2 bg-white border border-slate-200 rounded-xl">
+                            <div className="text-slate-500">
+                              Formativo ({100 - state.evaluationModel.weights.examen}%)
+                            </div>
+                            <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
+                              {comp.formativeWeighted?.toFixed(2) ?? '—'}
+                            </div>
+                          </div>
+                          <div className="p-2 bg-white border border-slate-200 rounded-xl">
+                            <div className="text-slate-500">
+                              Examen ({state.evaluationModel.weights.examen}%)
+                            </div>
+                            <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
+                              {comp.summativeWeighted?.toFixed(2) ?? '—'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="divide-y divide-slate-200/70">
+                          {subjActs.map((act) => {
+                            const g = state.grades.find(
+                              (gr) =>
+                                gr.studentId === student.id &&
+                                gr.activityId === act.id
+                            );
+                            return (
+                              <div
+                                key={act.id}
+                                className="py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-medium text-slate-800 truncate">
+                                    {act.title}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {ACTIVITY_TYPE_LABELS[act.type]}
+                                  </div>
+                                </div>
+                                <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                                  {g?.score !== null && g?.score !== undefined
+                                    ? g.score.toFixed(2)
+                                    : '—'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'asistencia' && (
+          <div className="space-y-3">
+            <h2 className="text-base font-semibold text-slate-900">
+              Asistencia en Tiempo Real
+            </h2>
+
+            {/* Summary counts */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 text-center">
+                <div className="text-xl font-semibold text-emerald-700 tabular-nums">
+                  {attendanceCounts.presente}
+                </div>
+                <div className="text-[11px] text-slate-500">Presentes</div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 text-center">
+                <div className="text-xl font-semibold text-amber-700 tabular-nums">
+                  {attendanceCounts.atraso}
+                </div>
+                <div className="text-[11px] text-slate-500">Atrasos</div>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 text-center">
+                <div className="text-xl font-semibold text-red-700 tabular-nums">
+                  {attendanceCounts.faltas}
+                </div>
+                <div className="text-[11px] text-slate-500">Faltas</div>
+              </div>
+            </div>
+
+            {justifyingDate && (
+              <form
+                onSubmit={handleSendJustification}
+                className="bg-white border border-blue-200 rounded-2xl p-4 space-y-3"
+              >
+                <div className="text-xs font-semibold text-slate-900">
+                  Enviar justificación del día{' '}
+                  <span className="font-mono tabular-nums">{justifyingDate}</span>
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={justificationText}
+                  onChange={(e) => setJustificationText(e.target.value)}
+                  placeholder="Describe el motivo médico o calamidad doméstica..."
+                  className="w-full p-2.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    className="min-h-[40px] px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-xl inline-flex items-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Enviar a Inspección</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setJustifyingDate(null)}
+                    className="min-h-[40px] px-3 py-2 text-xs text-slate-600"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+              {studentAttendance.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No hay registros de asistencia todavía.
+                </div>
+              ) : (
+                studentAttendance.map((rec) => {
+                  const statusLabel =
+                    rec.status === 'presente'
+                      ? 'Presente'
+                      : rec.status === 'atraso'
+                        ? 'Atraso'
+                        : rec.status === 'justificada'
+                          ? 'Falta Justificada'
+                          : 'Falta Injustificada';
+                  const statusColor =
+                    rec.status === 'presente'
+                      ? 'text-emerald-700'
+                      : rec.status === 'atraso'
+                        ? 'text-amber-700'
+                        : rec.status === 'justificada'
+                          ? 'text-blue-700'
+                          : 'text-red-700';
+
+                  return (
+                    <div key={rec.id} className="p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-medium text-slate-800 tabular-nums">
+                          {rec.date}
+                        </span>
+                        <span className={`text-xs font-semibold ${statusColor}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                      {rec.note && (
+                        <p className="text-xs text-slate-500">{rec.note}</p>
+                      )}
+                      {rec.justificationRequest && (
+                        <p className="text-xs text-blue-700">
+                          Justificación ({rec.justificationStatus}): &ldquo;
+                          {rec.justificationRequest}&rdquo;
+                        </p>
+                      )}
+                      {familyRole === 'padre' &&
+                        (rec.status === 'injustificada' || rec.status === 'atraso') &&
+                        !rec.justificationRequest && (
+                          <button
+                            type="button"
+                            onClick={() => setJustifyingDate(rec.date)}
+                            className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 rounded-xl hover:bg-blue-100"
+                          >
+                            Justificar en línea
+                          </button>
+                        )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'horario' && (
+          <div className="space-y-3">
+            <h2 className="text-base font-semibold text-slate-900">
+              Horario de Clases · {course?.name}
+            </h2>
+
+            {/* Horizontal Day Selector */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {DAYS_OF_WEEK.map((day) => {
+                const active = selectedDay === day;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => setSelectedDay(day)}
+                    className={`min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-full whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {day}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+              {SCHOOL_TIME_BLOCKS.map((block) => {
+                const slot = daySlots.find((s) => s.blockIndex === block.index);
+                const subj = slot
+                  ? courseSubjects.find((sub) => sub.id === slot.subjectId)
+                  : null;
+                return (
+                  <div
+                    key={block.index}
+                    className="p-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="w-24 shrink-0">
+                      <div className="text-xs font-mono font-semibold text-slate-900 tabular-nums">
+                        {block.start}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        {block.end}
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      {subj ? (
+                        <>
+                          <div className="text-sm font-semibold text-slate-900 truncate">
+                            {subj.name}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">
+                            {subj.teacherName} · {slot?.room}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-400">Hora libre</div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Fixed Bottom Tab Bar (Thumb Zone) */}
+      <nav
+        aria-label="Navegación móvil"
+        className="h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 items-center px-1 shrink-0 sticky bottom-0 z-30"
+      >
+        {(
+          [
+            ['inicio', 'Inicio', Home],
+            ['tareas', 'Tareas', FileCheck2],
+            ['notas', 'Notas', GraduationCap],
+            ['asistencia', 'Asistencia', UserCheck],
+            ['horario', 'Horario', Calendar],
+          ] as [MobileTab, string, React.ElementType][]
+        ).map(([tabKey, label, Icon]) => {
+          const active = activeTab === tabKey;
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => setActiveTab(tabKey)}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors ${
+                active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px] font-medium tracking-tight">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+
+  if (!student) return null;
+
+  return (
+    <div className="space-y-6">
+      {/* Mobile Native Fullscreen Mode on < lg */}
+      <div className="lg:hidden -mx-4 -my-6 min-h-[calc(100vh-3.5rem)] flex flex-col">
+        <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+          <select
+            value={student.id}
+            onChange={(e) => onSelectStudent(e.target.value)}
+            className="text-xs font-medium bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 max-w-[200px]"
+          >
+            {state.students.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.fullName}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={onBackToTeacherPortal}
+            className="text-xs font-medium text-blue-700 whitespace-nowrap"
+          >
+            Portal Docente
+          </button>
+        </div>
+        <div className="flex-1 flex flex-col">{MobileAppContent}</div>
+      </div>
+
+      {/* Desktop 2-Column Interactive Companion Layout (>= lg) */}
+      <div className="hidden lg:grid lg:grid-cols-12 gap-8 items-start">
+        {/* Left 5 cols: Interactive Smartphone Viewport */}
+        <div className="lg:col-span-5 flex flex-col items-center">
+          <div className="w-[390px] h-[740px] bg-slate-900 rounded-[40px] p-3 shadow-xl border border-slate-800 flex flex-col">
+            <div className="flex-1 bg-slate-50 rounded-[30px] overflow-hidden flex flex-col">
+              {MobileAppContent}
+            </div>
+          </div>
+        </div>
+
+        {/* Right 7 cols: Real-Time Control & Family Sync Inspector */}
+        <div className="lg:col-span-7 space-y-6">
+          <div className="border-b border-slate-200 pb-5 flex items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-medium text-slate-500">
+                Sincronización Bidireccional en Tiempo Real
+              </p>
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 mt-0.5">
+                Aplicación Móvil para Padres y Alumnos
+              </h1>
+              <p className="text-sm text-slate-600 mt-1">
+                Todo lo que el docente califica, publica o registra en asistencia se refleja al
+                instante en el teléfono de la familia.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openSecondTabMobile}
+              className="px-4 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              Abrir en Pestaña Independiente
+            </button>
+          </div>
+
+          {/* Student & Role Switcher */}
+          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Estudiante / Cuenta Familiar Activa
+                </label>
+                <select
+                  value={student.id}
+                  onChange={(e) => onSelectStudent(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {state.students.map((st) => {
+                    const crs = state.courses.find((c) => c.id === st.courseId);
+                    return (
+                      <option key={st.id} value={st.id}>
+                        {st.fullName} ({crs?.name})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Perfil Visualizado en el Teléfono
+                </label>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setFamilyRole('alumno')}
+                    className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      familyRole === 'alumno'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Estudiante
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFamilyRole('padre')}
+                    className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      familyRole === 'padre'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Padre / Representante
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-4 text-xs">
+              <div>
+                <div className="text-slate-500">Representante</div>
+                <div className="font-medium text-slate-900 mt-0.5">
+                  {student.guardianName} ({student.guardianRelation})
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Contacto</div>
+                <div className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                  {student.guardianPhone}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Última Sincronización</div>
+                <div className="font-mono text-emerald-700 mt-0.5 tabular-nums flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>
+                    {new Date(lastSyncAt).toLocaleTimeString('es-EC', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* How real-time sync works + Interactive actions guide */}
+          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Capacidades Activas en Tiempo Real
+            </h2>
+            <div className="divide-y divide-slate-100 text-xs text-slate-600">
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span>
+                  <strong className="font-medium text-slate-900">
+                    Consulta de Tareas y Entregas:
+                  </strong>{' '}
+                  El alumno puede marcar tareas como entregadas desde el móvil y el docente
+                  lo ve al instante en su lista de calificación.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tareas')}
+                  className="text-blue-700 font-medium whitespace-nowrap hover:underline"
+                >
+                  Ir a Tareas
+                </button>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span>
+                  <strong className="font-medium text-slate-900">
+                    Notas bajo Ley Educativa Vigente:
+                  </strong>{' '}
+                  Cálculo transparente de {state.evaluationModel.lawReferenceName} con
+                  escala DAR/AAR/PAR/NAR.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('notas')}
+                  className="text-blue-700 font-medium whitespace-nowrap hover:underline"
+                >
+                  Ir a Notas
+                </button>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span>
+                  <strong className="font-medium text-slate-900">
+                    Justificación de Asistencia en Línea:
+                  </strong>{' '}
+                  En Modo Padre, las faltas o atrasos permiten enviar una justificación
+                  directa a Inspección.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFamilyRole('padre');
+                    setActiveTab('asistencia');
+                  }}
+                  className="text-blue-700 font-medium whitespace-nowrap hover:underline"
+                >
+                  Ir a Asistencia
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Real-time Event Log */}
+          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Historial Reciente Transmitido al Dispositivo
+            </h2>
+            <div className="divide-y divide-slate-100">
+              {studentEvents.slice(0, 5).map((evt) => (
+                <div
+                  key={evt.id}
+                  className="py-2.5 flex items-start justify-between gap-4 text-xs"
+                >
+                  <div>
+                    <div className="font-medium text-slate-900">{evt.title}</div>
+                    <div className="text-slate-500 mt-0.5">{evt.detail}</div>
+                  </div>
+                  <span className="font-mono text-slate-400 tabular-nums shrink-0">
+                    {new Date(evt.timestamp).toLocaleTimeString('es-EC', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};

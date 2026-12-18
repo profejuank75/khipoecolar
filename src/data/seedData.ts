@@ -1,0 +1,310 @@
+import {
+  Activity,
+  AttendanceRecord,
+  Course,
+  GradeEntry,
+  ScheduleSlot,
+  SchoolState,
+  Student,
+  Subject,
+  TeacherProfile,
+} from '../types/education';
+import { LAW_PRESETS, generateConflictFreeSchedule } from '../utils/evaluation';
+
+const TEACHERS: TeacherProfile[] = [
+  {
+    id: 'tch-main',
+    cedula: '0602914533',
+    password: '0602914533',
+    fullName: 'Ing. Juan Montenegro',
+    title: 'Coordinador Académico y Docente',
+    specialty: 'Computación (1.º–7.º EGB) y Robótica (8.º EGB–3.º BGU)',
+    roles: ['docente', 'coordinador'],
+    avatarUrl: '/src/assets/images/avatar_padre_familia_1797552629229.jpg',
+  },
+];
+
+const COURSES: Course[] = [
+  { id: 'cur-1egb', order: 1, name: '1.º EGB "A"', shortName: '1.º EGB', level: 'Preparatoria', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 1' },
+  { id: 'cur-2egb', order: 2, name: '2.º EGB "A"', shortName: '2.º EGB', level: 'EGB Elemental', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 1' },
+  { id: 'cur-3egb', order: 3, name: '3.º EGB "A"', shortName: '3.º EGB', level: 'EGB Elemental', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 1' },
+  { id: 'cur-4egb', order: 4, name: '4.º EGB "A"', shortName: '4.º EGB', level: 'EGB Elemental', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 1' },
+  { id: 'cur-5egb', order: 5, name: '5.º EGB "A"', shortName: '5.º EGB', level: 'EGB Media', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 2' },
+  { id: 'cur-6egb', order: 6, name: '6.º EGB "A"', shortName: '6.º EGB', level: 'EGB Media', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 2' },
+  { id: 'cur-7egb', order: 7, name: '7.º EGB "A"', shortName: '7.º EGB', level: 'EGB Media', stage: 'egb_inicial_media', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Cómputo 2' },
+  { id: 'cur-8egb', order: 8, name: '8.º EGB "A"', shortName: '8.º EGB', level: 'EGB Superior', stage: 'egb_superior_bgu', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Robótica 1' },
+  { id: 'cur-9egb', order: 9, name: '9.º EGB "A"', shortName: '9.º EGB', level: 'EGB Superior', stage: 'egb_superior_bgu', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Robótica 1' },
+  { id: 'cur-10egb', order: 10, name: '10.º EGB "A"', shortName: '10.º EGB', level: 'EGB Superior', stage: 'egb_superior_bgu', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Robótica 2' },
+  { id: 'cur-1bgu', order: 11, name: '1.º BGU "A"', shortName: '1.º BGU', level: 'Bachillerato General Unificado', stage: 'egb_superior_bgu', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Robótica 2' },
+  { id: 'cur-2bgu', order: 12, name: '2.º BGU "A"', shortName: '2.º BGU', level: 'Bachillerato General Unificado', stage: 'egb_superior_bgu', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Mecatrónica' },
+  { id: 'cur-3bgu', order: 13, name: '3.º BGU "A"', shortName: '3.º BGU', level: 'Bachillerato General Unificado', stage: 'egb_superior_bgu', parallel: 'A', tutorName: 'Ing. Juan Montenegro', classroom: 'Lab. Mecatrónica' },
+];
+
+function buildSubjects(): Subject[] {
+  // Phase 1: Only the user's subjects (Computación 1.º–7.º EGB: 2h/sem, Robótica 8.º EGB–3.º BGU: 3h/sem = 32h total)
+  return COURSES.map((course) => {
+    const isComputing = course.order <= 7;
+    return {
+      id: `sub-${course.id}-tech`,
+      courseId: course.id,
+      name: isComputing ? 'Computación' : 'Robótica',
+      shortCode: isComputing ? 'COMP' : 'ROB',
+      teacherId: 'tch-main',
+      teacherName: 'Ing. Juan Montenegro',
+      weeklyHours: isComputing ? 2 : 3,
+      accentColor: isComputing ? '#0369a1' : '#1d4ed8',
+      illustrationType: isComputing ? 'computacion' : 'robotica',
+    };
+  });
+}
+
+const SUBJECTS: Subject[] = buildSubjects();
+
+function buildInitialSchedule(): ScheduleSlot[] {
+  let allSlots: ScheduleSlot[] = [];
+  for (const course of COURSES) {
+    const courseSubjects = SUBJECTS.filter((s) => s.courseId === course.id);
+    const { slots } = generateConflictFreeSchedule(
+      course.id,
+      course.classroom,
+      courseSubjects,
+      allSlots
+    );
+    allSlots = [...allSlots, ...slots];
+  }
+  return allSlots;
+}
+
+const STUDENT_NAMES_POOL = [
+  ['Sofía Valentina Benítez', 'Carlos Benítez Proaño', 'Padre', '099 412 8830'],
+  ['Mateo Sebastián Cevallos', 'Lucía Morales', 'Madre', '098 731 1942'],
+  ['Camila Alejandra Chiriboga', 'Patricio Chiriboga', 'Padre', '099 805 4419'],
+  ['Joaquín Eduardo Zambrano', 'Mónica Zambrano', 'Madre', '097 224 9103'],
+  ['Isabella María Espinosa', 'Diego Espinosa', 'Padre', '099 661 3022'],
+  ['Emiliano Nicolás Maldonado', 'Patricia Maldonado', 'Madre', '098 119 7745'],
+  ['Luciana Paola Montalvo', 'Hernán Montalvo', 'Padre', '099 309 5511'],
+  ['Gabriel Esteban Ortiz', 'Silvia Ortiz', 'Madre', '098 552 8091'],
+  ['Antonella Pazmiño Roldán', 'Jorge Pazmiño', 'Padre', '099 742 1190'],
+  ['Daniel Alejandro Quintero', 'Verónica Ruales', 'Madre', '098 310 6624'],
+  ['Martina Emilia Vásconez', 'Esteban Vásconez', 'Padre', '099 514 2388'],
+  ['Tomás Ignacio Larrea', 'Paulina Larrea', 'Madre', '098 908 4412'],
+  ['Valentina Sofía Proaño', 'Ricardo Proaño', 'Padre', '099 211 9034'],
+  ['Sebastián Andrés Almeida', 'Diana Almeida', 'Madre', '098 640 7781'],
+  ['Renata Isabel Villacís', 'Fernando Villacís', 'Padre', '099 887 1204'],
+  ['Nicolás Javier Jaramillo', 'Andrea Jaramillo', 'Madre', '098 443 5610'],
+  ['Doménica Lucía Freire', 'Mauricio Freire', 'Padre', '099 102 3349'],
+  ['Alejandro David Cárdenas', 'Lorena Cárdenas', 'Madre', '098 776 2018'],
+  ['Paula Micaela Santamaría', 'Óscar Santamaría', 'Padre', '099 532 8891'],
+  ['Diego Matías Gallegos', 'Ximena Gallegos', 'Madre', '098 919 6650'],
+];
+
+function buildStudents(): Student[] {
+  const students: Student[] = [];
+  let counter = 1;
+  COURSES.forEach((course, cIdx) => {
+    for (let i = 0; i < 3; i++) {
+      const poolIdx = (cIdx * 3 + i) % STUDENT_NAMES_POOL.length;
+      const [fullName, guardianName, guardianRelation, guardianPhone] =
+        STUDENT_NAMES_POOL[poolIdx];
+      const suffix = cIdx >= 6 && i === 0 ? ' Jr.' : '';
+      const code = `EST-2026-${String(counter).padStart(3, '0')}`;
+      students.push({
+        id: `stu-${course.id}-${i + 1}`,
+        code,
+        fullName: `${fullName}${suffix}`,
+        courseId: course.id,
+        guardianName,
+        guardianRelation,
+        guardianPhone,
+        guardianEmail: `rep.${counter}@correo.ec`,
+        avatarUrl:
+          counter === 1 || counter === 31
+            ? '/src/assets/images/avatar_estudiante_secundaria_1797552628708.jpg'
+            : undefined,
+      });
+      counter++;
+    }
+  });
+  return students;
+}
+
+const STUDENTS = buildStudents();
+
+const todayISO = new Date().toISOString().slice(0, 10);
+const yesterdayDate = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+const inThreeDaysISO = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+const inSixDaysISO = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+
+function buildActivitiesAndGrades(): {
+  activities: Activity[];
+  grades: GradeEntry[];
+  attendance: AttendanceRecord[];
+} {
+  const activities: Activity[] = [];
+  const grades: GradeEntry[] = [];
+  const attendance: AttendanceRecord[] = [];
+
+  COURSES.forEach((course) => {
+    const techSub = SUBJECTS.find((s) => s.id === `sub-${course.id}-tech`)!;
+    const isComputing = course.order <= 7;
+
+    const actTarea: Activity = {
+      id: `act-${course.id}-t1`,
+      courseId: course.id,
+      subjectId: techSub.id,
+      periodId: 'per-t1',
+      title: isComputing
+        ? `Práctica guiada: Algoritmos y teclado (${course.shortName})`
+        : `Diseño de circuito y control de servomotores (${course.shortName})`,
+      description: isComputing
+        ? 'Completar la hoja de ejercicios prácticos en laboratorio de cómputo.'
+        : 'Armar diagrama esquemático en simulador y entregar capturas de código.',
+      type: 'tarea',
+      dueDate: inThreeDaysISO,
+      maxScore: 10,
+      published: true,
+      createdAt: yesterdayDate,
+    };
+
+    const actLeccion: Activity = {
+      id: `act-${course.id}-l1`,
+      courseId: course.id,
+      subjectId: techSub.id,
+      periodId: 'per-t1',
+      title: isComputing
+        ? 'Lección práctica: Manejo de entorno digital'
+        : 'Lección escrita: Sensores ultrasónicos y PWM',
+      description: 'Evaluación individual de 20 minutos en clase.',
+      type: 'leccion',
+      dueDate: yesterdayDate,
+      maxScore: 10,
+      published: true,
+      createdAt: yesterdayDate,
+    };
+
+    const actExamen: Activity = {
+      id: `act-${course.id}-ex1`,
+      courseId: course.id,
+      subjectId: techSub.id,
+      periodId: 'per-t1',
+      title: isComputing
+        ? 'Evaluación Trimestral de Computación'
+        : 'Evaluación Sumativa de Robótica Aplicada',
+      description: 'Prueba sumativa teórica-práctica del primer trimestre.',
+      type: 'examen',
+      dueDate: inSixDaysISO,
+      maxScore: 10,
+      published: true,
+      createdAt: todayISO,
+    };
+
+    activities.push(actTarea, actLeccion, actExamen);
+
+    const courseStudents = STUDENTS.filter((st) => st.courseId === course.id);
+    courseStudents.forEach((st, idx) => {
+      const baseScores = [
+        [9.4, 9.2, 9.5],
+        [8.3, 7.9, 8.1],
+        [6.5, 6.2, 6.8],
+      ][idx % 3];
+
+      grades.push(
+        {
+          studentId: st.id,
+          activityId: actTarea.id,
+          score: baseScores[0],
+          submittedByStudent: idx === 0,
+          updatedAt: todayISO,
+        },
+        {
+          studentId: st.id,
+          activityId: actLeccion.id,
+          score: baseScores[1],
+          updatedAt: yesterdayDate,
+        },
+        {
+          studentId: st.id,
+          activityId: actExamen.id,
+          score: baseScores[2],
+          updatedAt: todayISO,
+        }
+      );
+
+      attendance.push({
+        id: `att-${st.id}-${todayISO}`,
+        courseId: course.id,
+        studentId: st.id,
+        date: todayISO,
+        status: idx === 2 && course.order % 4 === 0 ? 'atraso' : 'presente',
+        note: idx === 2 && course.order % 4 === 0 ? 'Ingreso 07:22' : undefined,
+        updatedAt: todayISO,
+      });
+    });
+  });
+
+  return { activities, grades, attendance };
+}
+
+const { activities: ACTIVITIES, grades: GRADES, attendance: ATTENDANCE } =
+  buildActivitiesAndGrades();
+
+export const INITIAL_SCHOOL_STATE: SchoolState = {
+  institutionName: 'Unidad Educativa Andina del Saber',
+  academicYear: '2026 - 2027',
+  teachers: TEACHERS,
+  periods: [
+    {
+      id: 'per-t1',
+      name: 'Primer Trimestre',
+      shortName: 'Trimestre 1',
+      startDate: '2026-09-01',
+      endDate: '2026-12-20',
+      isActive: true,
+    },
+    {
+      id: 'per-t2',
+      name: 'Segundo Trimestre',
+      shortName: 'Trimestre 2',
+      startDate: '2027-01-05',
+      endDate: '2027-03-28',
+      isActive: false,
+    },
+    {
+      id: 'per-t3',
+      name: 'Tercer Trimestre',
+      shortName: 'Trimestre 3',
+      startDate: '2027-04-02',
+      endDate: '2027-06-25',
+      isActive: false,
+    },
+  ],
+  activePeriodId: 'per-t1',
+  evaluationModel: LAW_PRESETS.loei_trimestral_70_30,
+  courses: COURSES,
+  subjects: SUBJECTS,
+  schedule: buildInitialSchedule(),
+  students: STUDENTS,
+  activities: ACTIVITIES,
+  grades: GRADES,
+  attendance: ATTENDANCE,
+  realtimeEvents: [
+    {
+      id: 'evt-01',
+      timestamp: new Date(Date.now() - 1200000).toISOString(),
+      targetStudentId: 'all',
+      courseId: 'cur-1bgu',
+      category: 'tarea',
+      title: 'Nueva actividad de Robótica publicada',
+      detail: 'Diseño de circuito y control de servomotores · 1.º BGU "A"',
+    },
+    {
+      id: 'evt-02',
+      timestamp: new Date(Date.now() - 2400000).toISOString(),
+      targetStudentId: 'all',
+      courseId: 'cur-4egb',
+      category: 'nota',
+      title: 'Lección de Computación calificada',
+      detail: 'Calificaciones actualizadas en 4.º EGB "A" (escala LOEI)',
+    },
+  ],
+};

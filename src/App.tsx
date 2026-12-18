@@ -1,0 +1,471 @@
+import React, { useState } from 'react';
+import {
+  Cloud,
+  CloudUpload,
+  LayoutDashboard,
+  LogOut,
+  RotateCcw,
+  Smartphone,
+} from 'lucide-react';
+import { SchoolProvider, useSchool } from './context/SchoolContext';
+import { DashboardOverview, PortalSection } from './components/DashboardOverview';
+import { CoursesAndStudents } from './components/CoursesAndStudents';
+import { ScheduleGenerator } from './components/ScheduleGenerator';
+import { ActivitiesManager } from './components/ActivitiesManager';
+import { GradebookAndLaw } from './components/GradebookAndLaw';
+import { AttendanceManager } from './components/AttendanceManager';
+import { MobileParentStudentApp } from './components/MobileParentStudentApp';
+import { LoginScreen } from './components/LoginScreen';
+import { TeacherCoursesView } from './components/TeacherCoursesView';
+import { CoordinatorWorkload } from './components/CoordinatorWorkload';
+import { KhipuLogo } from './components/KhipuLogo';
+import { Avatar } from './components/Avatar';
+import { TeacherProfile, UserRole } from './types/education';
+
+const AUTH_STORAGE_KEY = 'khipuescolar_auth_v2';
+
+interface AuthSession {
+  teacherId: string;
+  activeRole: UserRole;
+}
+
+function loadAuthSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AuthSession;
+      if (parsed?.teacherId) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function getInitialAppMode(): { mode: 'portal' | 'mobile'; studentId?: string } {
+  if (typeof window === 'undefined') return { mode: 'portal' };
+  const params = new URLSearchParams(window.location.search);
+  const vista = params.get('vista');
+  const alumno = params.get('alumno') ?? undefined;
+  if (vista === 'movil') {
+    return { mode: 'mobile', studentId: alumno };
+  }
+  return { mode: 'portal' };
+}
+
+const PlatformWorkspace: React.FC = () => {
+  const {
+    state,
+    authReady,
+    cloudConnected,
+    cloudHasData,
+    cloudSyncing,
+    signInGoogle,
+    signOutGoogle,
+    syncInitialDataToFirestore,
+    setActivePeriod,
+    resetDemoData,
+  } = useSchool();
+  const initial = getInitialAppMode();
+
+  const [authSession, setAuthSession] = useState<AuthSession | null>(loadAuthSession);
+  const [workspaceMode, setWorkspaceMode] = useState<'portal' | 'mobile'>(
+    initial.mode
+  );
+  const [section, setSection] = useState<PortalSection>(() => {
+    const session = loadAuthSession();
+    return session?.activeRole === 'coordinador' ? 'coordinacion' : 'mis_cursos';
+  });
+  const [focusedCourseId, setFocusedCourseId] = useState<string | undefined>(
+    undefined
+  );
+  const [focusedSubjectId, setFocusedSubjectId] = useState<string | undefined>(
+    undefined
+  );
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(
+    initial.studentId ?? state.students[0]?.id ?? ''
+  );
+
+  const currentTeacher: TeacherProfile | null = authSession
+    ? state.teachers.find((t) => t.id === authSession.teacherId) ?? null
+    : null;
+
+  const saveSession = (next: AuthSession | null) => {
+    setAuthSession(next);
+    try {
+      if (next) {
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(next));
+      } else {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleLoginSuccess = (teacher: TeacherProfile, initialRole: UserRole) => {
+    saveSession({ teacherId: teacher.id, activeRole: initialRole });
+    setWorkspaceMode('portal');
+    setSection(initialRole === 'coordinador' ? 'coordinacion' : 'mis_cursos');
+  };
+
+  const handleSwitchRole = (role: UserRole) => {
+    if (!authSession || !currentTeacher) return;
+    if (!currentTeacher.roles.includes(role)) return;
+    saveSession({ teacherId: currentTeacher.id, activeRole: role });
+    setWorkspaceMode('portal');
+    setSection(role === 'coordinador' ? 'coordinacion' : 'mis_cursos');
+  };
+
+  const handleLogout = async () => {
+    saveSession(null);
+    setWorkspaceMode('portal');
+    if (cloudConnected) {
+      await signOutGoogle();
+    }
+  };
+
+  const openMobileForStudent = (studentId?: string) => {
+    if (studentId) {
+      setSelectedStudentId(studentId);
+    }
+    setWorkspaceMode('mobile');
+  };
+
+  const handleOpenCourseActivities = (courseId: string, subjectId: string) => {
+    setFocusedCourseId(courseId);
+    setFocusedSubjectId(subjectId);
+    setSection('actividades');
+  };
+
+  const handleOpenCourseGrades = (courseId: string, subjectId: string) => {
+    setFocusedCourseId(courseId);
+    setFocusedSubjectId(subjectId);
+    setSection('notas');
+  };
+
+  const handleOpenCourseAttendance = (courseId: string) => {
+    setFocusedCourseId(courseId);
+    setSection('asistencia');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600">
+          Verificando sesión institucional...
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentTeacher && workspaceMode !== 'mobile') {
+    return (
+      <LoginScreen
+        institutionName={state.institutionName}
+        academicYear={state.academicYear}
+        teachers={state.teachers}
+        onLoginSuccess={handleLoginSuccess}
+        onOpenFamilyMobile={() => setWorkspaceMode('mobile')}
+      />
+    );
+  }
+
+  const activeRole: UserRole = authSession?.activeRole ?? 'docente';
+
+  const navItems: [PortalSection, string][] =
+    activeRole === 'coordinador'
+      ? [
+          ['coordinacion', 'Carga Horaria'],
+          ['cursos', 'Cursos'],
+          ['horarios', 'Horarios'],
+          ['notas', 'Notas'],
+          ['resumen', 'Resumen'],
+        ]
+      : [
+          ['mis_cursos', 'Mis Cursos'],
+          ['actividades', 'Actividades'],
+          ['notas', 'Notas'],
+          ['asistencia', 'Asistencia'],
+          ['horarios', 'Horarios'],
+        ];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {/* Top Bar Contract: 3 exact zones separated by gap-8 */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => {
+              if (!currentTeacher) {
+                setWorkspaceMode('portal');
+                return;
+              }
+              setWorkspaceMode('portal');
+              setSection(activeRole === 'coordinador' ? 'coordinacion' : 'mis_cursos');
+            }}
+            className="text-left"
+          >
+            <KhipuLogo size="sm" />
+          </button>
+
+          {currentTeacher ? (
+            <nav
+              aria-label="Módulos principales"
+              className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
+            >
+              {navItems.map(([key, label]) => {
+                const active = workspaceMode === 'portal' && section === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setWorkspaceMode('portal');
+                      setSection(key);
+                    }}
+                    className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                      active
+                        ? 'text-slate-900 border-blue-700'
+                        : 'border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <div className="hidden md:flex items-center gap-6 text-sm text-slate-500">
+              <span>Modo Invitado · Vista Familiar</span>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setWorkspaceMode((m) => (m === 'portal' ? 'mobile' : 'portal'))
+              }
+              className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              {workspaceMode === 'portal' ? (
+                <>
+                  <Smartphone className="w-4 h-4" />
+                  <span>App Padres y Alumnos</span>
+                </>
+              ) : (
+                <>
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span>{currentTeacher ? 'Portal Docente' : 'Iniciar Sesión'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Secondary Contextual Workspace Bar */}
+      {workspaceMode === 'portal' && currentTeacher && (
+        <div className="bg-white/80 border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex md:hidden items-center gap-1.5 overflow-x-auto w-full pb-1">
+              {navItems.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSection(key)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 ${
+                    section === key
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <Avatar
+                name={currentTeacher.fullName}
+                src={currentTeacher.avatarUrl}
+                size="sm"
+              />
+              <div className="min-w-0">
+                <span className="font-medium text-slate-900">
+                  {currentTeacher.fullName}
+                </span>{' '}
+                · C.I.{' '}
+                <span className="font-mono tabular-nums">{currentTeacher.cedula}</span>
+              </div>
+
+              {currentTeacher.roles.length > 1 && (
+                <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchRole('docente')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      activeRole === 'docente'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Docente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchRole('coordinador')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      activeRole === 'coordinador'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Coordinador
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+              {/* Firestore Cloud Sync Status / Explicit Action */}
+              {cloudConnected ? (
+                cloudHasData ? (
+                  <span className="text-xs font-medium text-emerald-700 inline-flex items-center gap-1.5 px-2 py-1">
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>Firestore sincronizado</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={cloudSyncing}
+                    onClick={syncInitialDataToFirestore}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    <span>
+                      {cloudSyncing
+                        ? 'Subiendo a Firestore...'
+                        : 'Guardar Malla 1.º–3.º BGU en Nube'}
+                    </span>
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => signInGoogle().catch(() => {})}
+                  className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Conectar Firestore</span>
+                </button>
+              )}
+
+              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
+                {state.periods.map((period) => (
+                  <button
+                    key={period.id}
+                    type="button"
+                    onClick={() => setActivePeriod(period.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      period.id === state.activePeriodId
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {period.shortName}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={resetDemoData}
+                title="Restablecer datos locales de demostración"
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Cerrar sesión"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Salir</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {workspaceMode === 'mobile' ? (
+          <MobileParentStudentApp
+            selectedStudentId={selectedStudentId}
+            onSelectStudent={setSelectedStudentId}
+            onBackToTeacherPortal={() => setWorkspaceMode('portal')}
+          />
+        ) : (
+          currentTeacher && (
+            <>
+              {section === 'mis_cursos' && (
+                <TeacherCoursesView
+                  teacher={currentTeacher}
+                  onOpenCourseActivities={handleOpenCourseActivities}
+                  onOpenCourseGrades={handleOpenCourseGrades}
+                  onOpenCourseAttendance={handleOpenCourseAttendance}
+                  onSwitchToCoordinator={() => handleSwitchRole('coordinador')}
+                />
+              )}
+              {section === 'coordinacion' && <CoordinatorWorkload />}
+              {section === 'resumen' && (
+                <DashboardOverview
+                  onNavigate={setSection}
+                  onOpenMobilePreview={openMobileForStudent}
+                />
+              )}
+              {section === 'cursos' && (
+                <CoursesAndStudents onOpenMobileForStudent={openMobileForStudent} />
+              )}
+              {section === 'horarios' && <ScheduleGenerator />}
+              {section === 'actividades' && (
+                <ActivitiesManager
+                  key={`act-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
+                  initialCourseId={focusedCourseId}
+                  initialSubjectId={focusedSubjectId}
+                />
+              )}
+              {section === 'notas' && (
+                <GradebookAndLaw
+                  key={`grd-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
+                  initialCourseId={focusedCourseId}
+                  initialSubjectId={focusedSubjectId}
+                />
+              )}
+              {section === 'asistencia' && (
+                <AttendanceManager
+                  key={`att-${focusedCourseId ?? 'default'}`}
+                  initialCourseId={focusedCourseId}
+                />
+              )}
+            </>
+          )
+        )}
+      </main>
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <SchoolProvider>
+      <PlatformWorkspace />
+    </SchoolProvider>
+  );
+}
