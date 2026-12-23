@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import {
   Activity,
+  ActivityType,
   AttendanceRecord,
   AttendanceStatus,
   Course,
@@ -27,6 +28,7 @@ import {
   EvaluationModel,
   GradeEntry,
   LawPresetId,
+  MieeReinforcementMode,
   RealtimeEvent,
   ScheduleSlot,
   SchoolState,
@@ -37,8 +39,11 @@ import {
 import { INITIAL_SCHOOL_STATE } from '../data/seedData';
 import {
   LAW_PRESETS,
+  computeEarlyAlertFinalScore,
+  computeRatBlockSimulation,
   generateConflictFreeSchedule,
   normalizeSlotIdPart,
+  truncateToTwoDecimals,
 } from '../utils/evaluation';
 import {
   OperationType,
@@ -196,6 +201,10 @@ function serializeEarlyAlert(alert: EarlyAlertCase): Record<string, unknown> {
     consolidatedReport: cleanStr(alert.consolidatedReport, 2000),
     ...(safeLogs ? { notificationLogs: safeLogs } : {}),
     ...(safeSig ? { digitalSignature: safeSig } : {}),
+    ...(alert.mieeMode ? { mieeMode: alert.mieeMode } : {}),
+    ...(alert.syncedActivityId ? { syncedActivityId: normalizeSlotIdPart(alert.syncedActivityId) } : {}),
+    ...(alert.gradebookSyncSummary ? { gradebookSyncSummary: cleanStr(alert.gradebookSyncSummary, 300) } : {}),
+    ...(alert.reportEmittedAt ? { reportEmittedAt: cleanStr(alert.reportEmittedAt, 40) } : {}),
     startDate: cleanStr(alert.startDate, 16),
     endDate: cleanStr(alert.endDate, 16),
   };
@@ -270,6 +279,12 @@ interface SchoolContextValue {
     signerRole: string
   ) => Promise<EarlyAlertDigitalSignature | null>;
   applyEarlyAlertScoreToGrade: (alertId: string) => void;
+  emitEarlyAlertReportAndSyncGrade: (
+    alertId: string,
+    reinforcementScoreOverride?: number,
+    mieeModeOverride?: MieeReinforcementMode,
+    actorName?: string
+  ) => EarlyAlertCase | null;
   clearSchedule: () => void;
   resetDemoData: () => void;
 }
@@ -342,15 +357,21 @@ function loadInitialState(): SchoolState {
           changed = true;
         }
 
-        // Ensure evaluationModel weights always includes interdisciplinar
-        if (parsed.evaluationModel?.weights && parsed.evaluationModel.weights.interdisciplinar === undefined) {
+        // Ensure evaluationModel weights always includes interdisciplinar and mieeReinforcementMode
+        if (
+          parsed.evaluationModel?.weights &&
+          (parsed.evaluationModel.weights.interdisciplinar === undefined ||
+            !parsed.evaluationModel.mieeReinforcementMode)
+        ) {
           parsed = {
             ...parsed,
             evaluationModel: {
               ...parsed.evaluationModel,
+              mieeReinforcementMode:
+                parsed.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional',
               weights: {
                 ...parsed.evaluationModel.weights,
-                interdisciplinar: 0,
+                interdisciplinar: parsed.evaluationModel.weights.interdisciplinar ?? 0,
               },
             },
           };
@@ -474,7 +495,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               academicYear: cleanStr(snapshotState.academicYear, 32),
               activePeriodId: cleanStr(snapshotState.activePeriodId, 64),
               evaluationModel: {
-                ...snapshotState.evaluationModel,
+                presetId: snapshotState.evaluationModel.presetId,
+                lawReferenceName: cleanStr(snapshotState.evaluationModel.lawReferenceName, 160),
+                regimeLabel: cleanStr(snapshotState.evaluationModel.regimeLabel, 160),
+                scaleMax: snapshotState.evaluationModel.scaleMax ?? 10,
+                passingScore: snapshotState.evaluationModel.passingScore ?? 7,
+                mieeReinforcementMode:
+                  snapshotState.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional',
                 weights: safeWeights,
               },
               periods: snapshotState.periods.slice(0, 6),
@@ -517,12 +544,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             setCloudHasData(true);
             const data = docSnap.data();
             setState((prev) => {
+              const rawEvalModel = data.evaluationModel ?? prev.evaluationModel;
               const next: SchoolState = {
                 ...prev,
                 institutionName: data.institutionName ?? prev.institutionName,
                 academicYear: data.academicYear ?? prev.academicYear,
                 activePeriodId: data.activePeriodId ?? prev.activePeriodId,
-                evaluationModel: data.evaluationModel ?? prev.evaluationModel,
+                evaluationModel: {
+                  ...rawEvalModel,
+                  mieeReinforcementMode:
+                    rawEvalModel?.mieeReinforcementMode ?? 'insumo_adicional',
+                },
                 periods: Array.isArray(data.periods) ? data.periods : prev.periods,
               };
               persistLocalAndBroadcast(next);
@@ -932,17 +964,33 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateEvaluationModel = useCallback(
     (model: EvaluationModel) => {
+      const sanitizedModel: EvaluationModel = {
+        presetId: model.presetId,
+        lawReferenceName: cleanStr(model.lawReferenceName, 160),
+        regimeLabel: cleanStr(model.regimeLabel, 160),
+        scaleMax: model.scaleMax ?? 10,
+        passingScore: model.passingScore ?? 7,
+        mieeReinforcementMode: model.mieeReinforcementMode ?? 'insumo_adicional',
+        weights: {
+          tarea: Number(model.weights.tarea) || 0,
+          leccion: Number(model.weights.leccion) || 0,
+          taller: Number(model.weights.taller) || 0,
+          proyecto: Number(model.weights.proyecto) || 0,
+          interdisciplinar: Number(model.weights.interdisciplinar) || 0,
+          examen: Number(model.weights.examen) || 0,
+        },
+      };
       commitLocal((prev) => {
         if (firebaseUser?.emailVerified) {
           const uid = firebaseUser.uid;
           ensureSchoolRootDoc(uid, prev).then(() =>
             updateDoc(doc(db, 'schools', uid), {
-              evaluationModel: model,
+              evaluationModel: sanitizedModel,
               updatedAt: serverTimestamp(),
             }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`))
           );
         }
-        return { ...prev, evaluationModel: model };
+        return { ...prev, evaluationModel: sanitizedModel };
       });
     },
     [commitLocal, firebaseUser, ensureSchoolRootDoc]
@@ -950,7 +998,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const applyLawPreset = useCallback(
     (presetId: LawPresetId) => {
-      updateEvaluationModel(LAW_PRESETS[presetId]);
+      const currentMode =
+        stateRef.current.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional';
+      updateEvaluationModel({
+        ...LAW_PRESETS[presetId],
+        mieeReinforcementMode: currentMode,
+      });
     },
     [updateEvaluationModel]
   );
@@ -1915,18 +1968,233 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [commitLocal, writeCloudDoc]
   );
 
+  const emitEarlyAlertReportAndSyncGrade = useCallback(
+    (
+      alertId: string,
+      reinforcementScoreOverride?: number,
+      mieeModeOverride?: MieeReinforcementMode,
+      actorName = 'Docente Responsable'
+    ): EarlyAlertCase | null => {
+      const prevSnapshot = stateRef.current;
+      const target = (prevSnapshot.earlyAlerts ?? []).find((a) => a.id === alertId);
+      if (!target) return null;
+
+      const rawReinf =
+        reinforcementScoreOverride !== undefined
+          ? reinforcementScoreOverride
+          : target.reinforcementScore;
+      if (rawReinf === null || rawReinf === undefined || Number.isNaN(Number(rawReinf))) {
+        return null;
+      }
+
+      const reinfScore = truncateToTwoDecimals(Math.max(0.01, Math.min(10, Number(rawReinf))));
+      const mieeMode: MieeReinforcementMode =
+        mieeModeOverride ??
+        target.mieeMode ??
+        prevSnapshot.evaluationModel.mieeReinforcementMode ??
+        'insumo_adicional';
+
+      const calc = computeEarlyAlertFinalScore(target.initialScore, reinfScore, target.evalOrigin);
+      const ts = formatEcuadorTimestamp(new Date());
+      const nowDate = ts.isoTimestamp.slice(0, 10);
+
+      const linkedAct = target.activityId
+        ? prevSnapshot.activities.find((a) => a.id === target.activityId)
+        : undefined;
+      const targetType: ActivityType =
+        linkedAct?.type ??
+        (target.moment === 'cierre_sumativa' && !target.activityId ? 'examen' : 'tarea');
+      const validDueDate = /^\d{4}-\d{2}-\d{2}$/.test(linkedAct?.dueDate ?? '')
+        ? linkedAct!.dueDate
+        : /^\d{4}-\d{2}-\d{2}$/.test(target.endDate)
+          ? target.endDate
+          : nowDate;
+
+      const ratActId = normalizeSlotIdPart(`act-rat-${target.id}`);
+      const simulation = computeRatBlockSimulation({
+        studentId: target.studentId,
+        subjectId: target.subjectId,
+        periodId: target.periodId,
+        activityType: targetType,
+        targetActivityId: target.activityId,
+        ratActivityId: ratActId,
+        initialScore: target.initialScore,
+        reinforcementScore: reinfScore,
+        evalOrigin: target.evalOrigin,
+        mieeMode,
+        activities: prevSnapshot.activities,
+        grades: prevSnapshot.grades,
+        scaleMax: prevSnapshot.evaluationModel.scaleMax,
+      });
+
+      const useDirectExistingAct =
+        mieeMode === 'promedio_insumo_tope_7' && Boolean(target.activityId);
+      const syncedActivityId = useDirectExistingAct
+        ? normalizeSlotIdPart(target.activityId!)
+        : ratActId;
+      const placedScore =
+        mieeMode === 'insumo_adicional' ? reinfScore : (calc.finalScore ?? reinfScore);
+      const obsForGradebook =
+        mieeMode === 'insumo_adicional'
+          ? cleanStr(
+              `Refuerzo RAT ${target.alertNumber} · Nota inicial ${target.initialScore.toFixed(2)} respaldada intacta`,
+              300
+            )
+          : cleanStr(
+              `Nota inicial respaldada: ${target.initialScore.toFixed(2)} | Refuerzo: ${reinfScore.toFixed(2)} -> Tope ${calc.capApplied.toFixed(2)} (${target.alertNumber})`,
+              300
+            );
+
+      const newRatActivity: Activity | null = !useDirectExistingAct
+        ? {
+            id: ratActId,
+            courseId: target.courseId,
+            subjectId: target.subjectId,
+            periodId: target.periodId,
+            title: cleanStr(`Refuerzo RAT: ${target.activityTitle || target.alertNumber}`, 180),
+            description: cleanStr(
+              `Insumo de refuerzo pedagógico (${target.alertNumber} · Respaldo nota inicial ${target.initialScore.toFixed(2)} intacta · AM 082-A Art. 10)`,
+              800
+            ),
+            type: targetType,
+            dueDate: validDueDate,
+            maxScore: 10,
+            published: true,
+            createdAt: nowDate,
+          }
+        : null;
+
+      const student = prevSnapshot.students.find((s) => s.id === target.studentId);
+      const course = prevSnapshot.courses.find((c) => c.id === target.courseId);
+      const subject = prevSnapshot.subjects.find((s) => s.id === target.subjectId);
+
+      const reportEmittedAt = cleanStr(`${ts.dayOfWeek} ${ts.date} ${ts.time}`, 40);
+      const gradebookSyncSummary = cleanStr(simulation.summaryText, 300);
+
+      const autoReportText =
+        (target.consolidatedReport ?? '').trim().length > 0
+          ? target.consolidatedReport
+          : cleanStr(
+              `En el mes de ${target.reportMonth}, en la asignatura de ${subject?.name ?? 'Asignatura'} (${course?.name ?? 'Curso'}), el estudiante ${student?.fullName ?? target.studentId} registró una calificación inicial de ${target.initialScore.toFixed(2)}/10 (${target.activityTitle || 'evaluación'}) que activó la Ruta de Alerta Temprana (${target.alertNumber}). Tras ejecutar el refuerzo pedagógico DUA, obtuvo ${reinfScore.toFixed(2)}/10. ${gradebookSyncSummary} Emitido el ${reportEmittedAt} por ${actorName}.`,
+              2000
+            );
+
+      const updatedCase: EarlyAlertCase = {
+        ...target,
+        reinforcementScore: reinfScore,
+        finalScore: calc.finalScore,
+        mieeMode,
+        syncedActivityId,
+        gradebookSyncSummary,
+        reportEmittedAt,
+        obsNota:
+          (target.obsNota ?? '').trim().length > 0
+            ? target.obsNota
+            : cleanStr(
+                `${mieeMode === 'insumo_adicional' ? '5.º Insumo RAT' : 'Promedio Tope 7,00'}: ${placedScore.toFixed(2)} (Resp. ${target.initialScore.toFixed(2)})`,
+                120
+              ),
+        consolidatedReport: autoReportText,
+        updatedAt: nowDate,
+      };
+
+      commitLocal((prev) => {
+        let nextActivities = prev.activities;
+        if (newRatActivity) {
+          const existsAct = prev.activities.some((a) => a.id === newRatActivity.id);
+          nextActivities = existsAct
+            ? prev.activities.map((a) =>
+                a.id === newRatActivity.id ? { ...a, title: newRatActivity.title, type: newRatActivity.type, dueDate: newRatActivity.dueDate, published: true } : a
+              )
+            : [...prev.activities, newRatActivity];
+
+          writeCloudDoc('activities', newRatActivity.id, {
+            courseId: newRatActivity.courseId,
+            subjectId: newRatActivity.subjectId,
+            periodId: newRatActivity.periodId,
+            title: cleanStr(newRatActivity.title, 180),
+            description: cleanStr(newRatActivity.description, 800),
+            type: newRatActivity.type,
+            dueDate: validDueDate,
+            maxScore: 10,
+            published: true,
+          });
+        }
+
+        const existingGradeIdx = prev.grades.findIndex(
+          (g) => g.studentId === target.studentId && g.activityId === syncedActivityId
+        );
+        const nextGrades = [...prev.grades];
+        const prevEntry = existingGradeIdx >= 0 ? nextGrades[existingGradeIdx] : undefined;
+        const nextGradeEntry: GradeEntry = {
+          studentId: target.studentId,
+          activityId: syncedActivityId,
+          score: placedScore,
+          observation: obsForGradebook,
+          submittedByStudent: prevEntry?.submittedByStudent,
+          updatedAt: nowDate,
+        };
+        if (existingGradeIdx >= 0) {
+          nextGrades[existingGradeIdx] = nextGradeEntry;
+        } else {
+          nextGrades.push(nextGradeEntry);
+        }
+
+        writeCloudDoc('grades', `${target.studentId}_${syncedActivityId}`, {
+          studentId: target.studentId,
+          activityId: syncedActivityId,
+          score: placedScore,
+          observation: obsForGradebook,
+          ...(nextGradeEntry.submittedByStudent !== undefined
+            ? { submittedByStudent: nextGradeEntry.submittedByStudent }
+            : {}),
+        });
+
+        writeCloudDoc('earlyAlerts', updatedCase.id, serializeEarlyAlert(updatedCase));
+
+        const pushed = pushEvent(prev, {
+          targetStudentId: target.studentId,
+          courseId: target.courseId,
+          category: 'nota',
+          title: cleanStr(
+            `Informe RAT emitido · ${subject?.name ?? 'Materia'} (${placedScore.toFixed(2)}/10)`,
+            160
+          ),
+          detail: cleanStr(
+            `${student?.fullName ?? 'Estudiante'}: Refuerzo ${reinfScore.toFixed(2)}/10 registrado en Libro de Notas (${mieeMode === 'insumo_adicional' ? 'Insumo adicional RAT' : 'Promedio Tope 7,00'}). Respaldo inicial ${target.initialScore.toFixed(2)} conservado.`,
+            300
+          ),
+        });
+
+        writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
+          targetStudentId: pushed.newEvent.targetStudentId,
+          courseId: pushed.newEvent.courseId,
+          category: pushed.newEvent.category,
+          title: cleanStr(pushed.newEvent.title, 160),
+          detail: cleanStr(pushed.newEvent.detail, 300),
+        });
+
+        return {
+          ...prev,
+          activities: nextActivities,
+          grades: nextGrades,
+          earlyAlerts: (prev.earlyAlerts ?? []).map((a) =>
+            a.id === updatedCase.id ? updatedCase : a
+          ),
+          realtimeEvents: pushed.events,
+        };
+      });
+
+      return updatedCase;
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
   const applyEarlyAlertScoreToGrade = useCallback(
     (alertId: string) => {
-      const target = (stateRef.current.earlyAlerts ?? []).find((a) => a.id === alertId);
-      if (!target || !target.activityId || target.finalScore === null) return;
-      upsertGrade(
-        target.studentId,
-        target.activityId,
-        target.finalScore,
-        `Actualizado tras Refuerzo RAT (${target.alertNumber} · AM 082-A)`
-      );
+      emitEarlyAlertReportAndSyncGrade(alertId);
     },
-    [upsertGrade]
+    [emitEarlyAlertReportAndSyncGrade]
   );
 
   const clearSchedule = useCallback(() => {
@@ -2003,6 +2271,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notifyGuardianEarlyAlert,
         signEarlyAlertDigitally,
         applyEarlyAlertScoreToGrade,
+        emitEarlyAlertReportAndSyncGrade,
         clearSchedule,
         resetDemoData,
       }}

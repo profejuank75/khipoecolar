@@ -43,11 +43,13 @@ import {
   EarlyAlertMoment,
   EarlyAlertPlanItem,
   EarlyAlertPrefill,
+  MieeReinforcementMode,
   SkillBankItem,
   TeacherProfile,
 } from '../types/education';
 import {
   computeEarlyAlertFinalScore,
+  computeRatBlockSimulation,
   normalizeSlotIdPart,
   truncateToTwoDecimals,
 } from '../utils/evaluation';
@@ -118,14 +120,23 @@ function createConsolidatedDraft(
   const strategiesUsed =
     alert.planItems.map((p) => p.estrategia).filter(Boolean).join('; ') ||
     'Refuerzo pedagógico activo';
+  const mieeLabel =
+    (alert.mieeMode ?? 'insumo_adicional') === 'insumo_adicional'
+      ? 'Opción A · Insumo adicional RAT (nota inicial respaldada intacta)'
+      : 'Opción B · Promedio directo sobre insumo afectado (tope 7,00 / respaldo de nota inicial)';
 
   return [
     `INFORME DE SEGUIMIENTO RAT · MES: ${alert.reportMonth.toUpperCase()} (${periodName})`,
     `Expediente: ${alert.alertNumber} | Momento normativo: ${momentText}`,
     `Estudiante: ${studentName} (${courseName}) | Asignatura: ${subjectName}`,
-    `Calificación inicial: ${alert.initialScore.toFixed(2)}/10 | Calificación refuerzo: ${
+    `Calificación inicial respaldada: ${alert.initialScore.toFixed(2)}/10 | Calificación refuerzo: ${
       alert.reinforcementScore !== null ? alert.reinforcementScore.toFixed(2) : 'Sin nota'
-    } | Promedio final truncado: ${finalStr}/10`,
+    } | Promedio directo referencia: ${finalStr}/10`,
+    `Modalidad MIEE: ${mieeLabel}`,
+    ...(alert.gradebookSyncSummary
+      ? [`Colocación automática en Libro de Notas: ${alert.gradebookSyncSummary}`]
+      : []),
+    ...(alert.reportEmittedAt ? [`Fecha/hora de emisión: ${alert.reportEmittedAt}`] : []),
     `Asistencia al refuerzo: ${attended}/5 días (${pct}%). ${alert.attendanceNote}`,
     `Estrategias aplicadas: ${strategiesUsed}.`,
     `Dificultad observada: ${alert.dificultad || 'Sin novedad registrada.'}`,
@@ -147,7 +158,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
     deleteEarlyAlert,
     notifyEarlyAlertRecipient,
     signEarlyAlertDigitally,
-    applyEarlyAlertScoreToGrade,
+    emitEarlyAlertReportAndSyncGrade,
   } = useSchool();
 
   const [activeTab, setActiveTab] = useState<RatTab>('nomina');
@@ -157,6 +168,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedAlertId, setSelectedAlertId] = useState<string>('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [reinfDraft, setReinfDraft] = useState<string>('');
   const [pdfGenerating, setPdfGenerating] = useState(false);
   const [signingInProgress, setSigningInProgress] = useState(false);
   const [signerName, setSignerName] = useState<string>(
@@ -346,6 +358,14 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
     () => filteredAlerts.find((a) => a.id === selectedAlertId) ?? filteredAlerts[0] ?? null,
     [filteredAlerts, selectedAlertId]
   );
+
+  useEffect(() => {
+    setReinfDraft(
+      activeCase?.reinforcementScore !== null && activeCase?.reinforcementScore !== undefined
+        ? activeCase.reinforcementScore.toFixed(2)
+        : ''
+    );
+  }, [activeCase?.id, activeCase?.reinforcementScore]);
 
   const availableSubjectsForFilter = useMemo(() => {
     if (selectedCourseId === 'all') {
@@ -1260,18 +1280,25 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center gap-1.5">
-                                {c.activityId && c.finalScore !== null && (
+                                {c.reinforcementScore !== null && (
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      applyEarlyAlertScoreToGrade(c.id);
+                                      const res = emitEarlyAlertReportAndSyncGrade(
+                                        c.id,
+                                        undefined,
+                                        undefined,
+                                        currentTeacher?.fullName ?? signerName
+                                      );
                                       showToast(
-                                        `Calificación final (${c.finalScore?.toFixed(2)}) aplicada al leccionario.`
+                                        res?.gradebookSyncSummary
+                                          ? `Libro de Notas actualizado: ${res.gradebookSyncSummary}`
+                                          : 'Nota de refuerzo colocada en el Libro de Notas.'
                                       );
                                     }}
                                     className="px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                                   >
-                                    Aplicar Nota
+                                    {c.reportEmittedAt ? 'Actualizar Nota' : 'Aplicar Nota'}
                                   </button>
                                 )}
                                 <button
@@ -2053,6 +2080,264 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                 </p>
               ) : (
                 <div className="space-y-5">
+                  {/* 5.1 Calificacion del Refuerzo Pedagogico y Colocacion Automatica en Libro de Notas */}
+                  {(() => {
+                    const effectiveMieeMode: MieeReinforcementMode =
+                      activeCase.mieeMode ??
+                      state.evaluationModel.mieeReinforcementMode ??
+                      'insumo_adicional';
+                    const parsedDraft = reinfDraft.trim().replace(',', '.');
+                    const parsedNum = parsedDraft === '' ? null : Number(parsedDraft);
+                    const liveReinfScore =
+                      parsedNum !== null && !Number.isNaN(parsedNum)
+                        ? Math.max(0.01, Math.min(10, truncateToTwoDecimals(parsedNum)))
+                        : activeCase.reinforcementScore;
+                    const linkedAct = activeCase.activityId
+                      ? state.activities.find((a) => a.id === activeCase.activityId)
+                      : undefined;
+                    const inferredType =
+                      linkedAct?.type ??
+                      (activeCase.moment === 'cierre_sumativa' && !activeCase.activityId
+                        ? 'examen'
+                        : 'tarea');
+                    const sim = computeRatBlockSimulation({
+                      studentId: activeCase.studentId,
+                      subjectId: activeCase.subjectId,
+                      periodId: activeCase.periodId,
+                      activityType: inferredType,
+                      targetActivityId: activeCase.activityId,
+                      ratActivityId: normalizeSlotIdPart(`act-rat-${activeCase.id}`),
+                      initialScore: activeCase.initialScore,
+                      reinforcementScore: liveReinfScore,
+                      evalOrigin: activeCase.evalOrigin,
+                      mieeMode: effectiveMieeMode,
+                      activities: state.activities,
+                      grades: state.grades,
+                      scaleMax: state.evaluationModel.scaleMax,
+                    });
+
+                    const commitDraft = (raw: string) => {
+                      const clean = raw.trim().replace(',', '.');
+                      if (clean === '') {
+                        setReinfDraft('');
+                        patchCase(activeCase, { reinforcementScore: null });
+                        return;
+                      }
+                      const num = Number(clean);
+                      if (Number.isNaN(num)) {
+                        setReinfDraft(
+                          activeCase.reinforcementScore !== null
+                            ? activeCase.reinforcementScore.toFixed(2)
+                            : ''
+                        );
+                        return;
+                      }
+                      const bounded = Math.max(0.01, Math.min(10, truncateToTwoDecimals(num)));
+                      setReinfDraft(bounded.toFixed(2));
+                      patchCase(activeCase, { reinforcementScore: bounded });
+                    };
+
+                    return (
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                          <div>
+                            <h4 className="text-sm font-semibold text-slate-900">
+                              5.1 Calificación del Refuerzo Pedagógico (/10,00) y Colocación Automática en Libro de Notas
+                            </h4>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              La nota baja inicial ({activeCase.initialScore.toFixed(2)}/10) se conserva como respaldo obligatorio. Al emitir el informe, la calificación se registra automáticamente en el Libro de Notas según el MIEE institucional.
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-2.5 py-1 whitespace-nowrap shrink-0 self-start lg:self-center">
+                            AM 082-A · Art. 10 y 11–14
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                          {/* Grade Input */}
+                          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-slate-600 font-medium">Nota inicial respaldada:</span>
+                              <span className="font-mono tabular-nums font-bold text-red-700">
+                                {activeCase.initialScore.toFixed(2)} / 10.00
+                              </span>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-800 mb-1">
+                                Nota obtenida en Refuerzo (/10,00)
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                placeholder="Ej: 9.00"
+                                value={reinfDraft}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) => {
+                                  const val = e.target.value.replace(',', '.');
+                                  if (/^\d{0,2}(\.\d{0,2})?$/.test(val)) {
+                                    setReinfDraft(val);
+                                    if (val === '') {
+                                      patchCase(activeCase, { reinforcementScore: null });
+                                    } else {
+                                      const parsed = Number(val);
+                                      if (!Number.isNaN(parsed) && parsed >= 0.01 && parsed <= 10) {
+                                        patchCase(activeCase, {
+                                          reinforcementScore: truncateToTwoDecimals(parsed),
+                                        });
+                                      }
+                                    }
+                                  }
+                                }}
+                                onBlur={() => commitDraft(reinfDraft)}
+                                className="w-full px-3 py-2 text-base font-mono tabular-nums font-semibold border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                              <p className="text-[11px] text-slate-500 mt-1">
+                                Escala normal 1,00 a 10,00 con dos decimales truncados.
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* MIEE Institutional Option Selector */}
+                          <div className="lg:col-span-8 space-y-2.5">
+                            <label className="block text-xs font-semibold text-slate-800">
+                              Modalidad MIEE Institucional para Registro Automático en Libro de Notas
+                            </label>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchCase(activeCase, { mieeMode: 'insumo_adicional' })
+                                }
+                                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                                  effectiveMieeMode === 'insumo_adicional'
+                                    ? 'border-blue-600 bg-blue-50/70'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="text-xs font-bold text-slate-900">
+                                  Opción A: 5.º Insumo / Insumo Adicional RAT
+                                </div>
+                                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                                  Conserva intacta la nota inicial baja ({activeCase.initialScore.toFixed(2)}) y crea un insumo de refuerzo adicional. Si el promedio previo del bloque era &lt; 7,00 aplica tope 7,00 (Art. 10); si ya superaba 7,00 conserva su cálculo real.
+                                </p>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchCase(activeCase, { mieeMode: 'promedio_insumo_tope_7' })
+                                }
+                                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                                  effectiveMieeMode === 'promedio_insumo_tope_7'
+                                    ? 'border-blue-600 bg-blue-50/70'
+                                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="text-xs font-bold text-slate-900">
+                                  Opción B: Promedio Directo sobre Insumo (Tope 7,00)
+                                </div>
+                                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                                  Mantiene el número original de insumos: promedia la nota inicial con el refuerzo (tope 7,00 en alerta temprana o 9,00 en mejora directa) y guarda la nota inicial como respaldo auditado.
+                                </p>
+                              </button>
+                            </div>
+
+                            {/* Live Simulation Box */}
+                            <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                                <div className="bg-slate-50 rounded-lg p-2">
+                                  <div className="text-[10px] text-slate-500">Bloque ({sim.activityTypeLabel})</div>
+                                  <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                                    {sim.initialCount} {'->'} {sim.resultingCount} ins.
+                                  </div>
+                                </div>
+                                <div className="bg-slate-50 rounded-lg p-2">
+                                  <div className="text-[10px] text-slate-500">Prom. bloque previo</div>
+                                  <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                                    {sim.initialBlockAvg !== null ? sim.initialBlockAvg.toFixed(2) : '—'}
+                                  </div>
+                                </div>
+                                <div className="bg-slate-50 rounded-lg p-2">
+                                  <div className="text-[10px] text-slate-500">
+                                    {effectiveMieeMode === 'insumo_adicional'
+                                      ? 'Nota Insumo RAT'
+                                      : `Insumo (tope ${sim.capApplied.toFixed(2)})`}
+                                  </div>
+                                  <div className="font-mono tabular-nums font-bold text-blue-700 mt-0.5">
+                                    {sim.insumoFinalScore !== null ? sim.insumoFinalScore.toFixed(2) : '—'}
+                                  </div>
+                                </div>
+                                <div className="bg-blue-50/70 border border-blue-100 rounded-lg p-2">
+                                  <div className="text-[10px] text-blue-700 font-medium">
+                                    Prom. bloque resultante
+                                  </div>
+                                  <div className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
+                                    {sim.resultingBlockAvg !== null ? sim.resultingBlockAvg.toFixed(2) : '—'}
+                                    {sim.blockCappedAtSeven && (
+                                      <span className="ml-1 text-[10px] font-normal text-amber-700">
+                                        (Tope 7,00)
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                              <p className="text-[11px] text-slate-700 leading-relaxed">
+                                {sim.summaryText}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                          <div className="text-xs text-slate-600">
+                            {activeCase.reportEmittedAt ? (
+                              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                <span>
+                                  Última emisión y sincronización:{' '}
+                                  <strong className="font-mono tabular-nums">
+                                    {activeCase.reportEmittedAt}
+                                  </strong>
+                                  {activeCase.gradebookSyncSummary
+                                    ? ` · ${activeCase.gradebookSyncSummary}`
+                                    : ''}
+                                </span>
+                              </span>
+                            ) : (
+                              <span>
+                                Ingresa la nota de refuerzo y emite el informe para actualizar el Libro de Notas automáticamente.
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={liveReinfScore === null}
+                            onClick={() => {
+                              if (liveReinfScore === null) return;
+                              const updated = emitEarlyAlertReportAndSyncGrade(
+                                activeCase.id,
+                                liveReinfScore,
+                                effectiveMieeMode,
+                                currentTeacher?.fullName ?? signerName
+                              );
+                              if (updated) {
+                                showToast(
+                                  `Informe RAT emitido y nota colocada en Libro de Notas (${updated.reportEmittedAt}).`
+                                );
+                              }
+                            }}
+                            className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-4 h-4" />
+                            <span>Emitir Informe RAT y Colocar Nota en Libro de Notas</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">

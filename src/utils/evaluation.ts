@@ -6,6 +6,7 @@ import {
   EvaluationModel,
   GradeEntry,
   LawPresetId,
+  MieeReinforcementMode,
   QualitativeCode,
   ScheduleSlot,
   Subject,
@@ -113,6 +114,7 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     regimeLabel: 'Régimen Trimestral · Escala sobre 10.00',
     scaleMax: 10,
     passingScore: 7,
+    mieeReinforcementMode: 'insumo_adicional',
     weights: {
       tarea: 25,
       leccion: 25,
@@ -128,6 +130,7 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     regimeLabel: 'Régimen por Parciales · Escala sobre 10.00',
     scaleMax: 10,
     passingScore: 7,
+    mieeReinforcementMode: 'insumo_adicional',
     weights: {
       tarea: 28,
       leccion: 28,
@@ -143,6 +146,7 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     regimeLabel: 'Enfoque Formativo + Evidencia Integradora',
     scaleMax: 10,
     passingScore: 7,
+    mieeReinforcementMode: 'insumo_adicional',
     weights: {
       tarea: 20,
       leccion: 20,
@@ -158,6 +162,7 @@ export const LAW_PRESETS: Record<LawPresetId, EvaluationModel> = {
     regimeLabel: 'Ponderación ajustada por Junta Académica',
     scaleMax: 10,
     passingScore: 7,
+    mieeReinforcementMode: 'insumo_adicional',
     weights: {
       tarea: 25,
       leccion: 25,
@@ -260,19 +265,42 @@ export function computeStudentSubjectGrades(
 
   for (const type of types) {
     const actsOfType = subjectActivities.filter((a) => a.type === type);
-    const scores: number[] = [];
+    const nonRatScores: number[] = [];
+    const ratScores: number[] = [];
     for (const act of actsOfType) {
       const entry = grades.find((g) => g.studentId === studentId && g.activityId === act.id);
       if (entry && entry.score !== null && !Number.isNaN(entry.score)) {
         // Normalize to scaleMax (10) in case an activity had a different maxScore
         const normalized = (entry.score / (act.maxScore || 10)) * model.scaleMax;
-        scores.push(normalized);
+        if (act.id.startsWith('act-rat-')) {
+          ratScores.push(normalized);
+        } else {
+          nonRatScores.push(normalized);
+        }
         gradedCount++;
       }
     }
-    if (scores.length > 0) {
-      const sum = scores.reduce((acc, s) => acc + s, 0);
-      componentAverages[type] = Number((sum / scores.length).toFixed(2));
+    const allScores = [...nonRatScores, ...ratScores];
+    if (allScores.length > 0) {
+      const combinedSum = allScores.reduce((acc, s) => acc + s, 0);
+      const combinedAvg = truncateToTwoDecimals(combinedSum / allScores.length);
+      if (ratScores.length > 0) {
+        const nonRatAvg =
+          nonRatScores.length > 0
+            ? truncateToTwoDecimals(
+                nonRatScores.reduce((acc, s) => acc + s, 0) / nonRatScores.length
+              )
+            : 0;
+        // Regla Art. 10 AM MINEDEC-2026-00082-A: tope 7,00 si el promedio del bloque sin refuerzo estaba en alerta (< 7,00);
+        // si el bloque ya alcanzaba >= 7,00 (p. ej. {5, 8, 8, 9} = 7,50) y se suma el insumo de refuerzo, se conserva el promedio real (8,00).
+        if (nonRatScores.length === 0 || nonRatAvg < 7.0) {
+          componentAverages[type] = truncateToTwoDecimals(Math.min(combinedAvg, 7.0));
+        } else {
+          componentAverages[type] = combinedAvg;
+        }
+      } else {
+        componentAverages[type] = combinedAvg;
+      }
     }
   }
 
@@ -302,16 +330,16 @@ export function computeStudentSubjectGrades(
 
   const formativeWeighted =
     formativeActiveWeight > 0
-      ? Number((formativeWeightedSum / formativeActiveWeight).toFixed(2))
+      ? truncateToTwoDecimals(formativeWeightedSum / formativeActiveWeight)
       : null;
 
   const summativeWeighted =
     summativeActiveWeight > 0
-      ? Number((summativeWeightedSum / summativeActiveWeight).toFixed(2))
+      ? truncateToTwoDecimals(summativeWeightedSum / summativeActiveWeight)
       : null;
 
   const finalScore =
-    activeWeightSum > 0 ? Number((weightedSum / activeWeightSum).toFixed(2)) : null;
+    activeWeightSum > 0 ? truncateToTwoDecimals(weightedSum / activeWeightSum) : null;
 
   return {
     componentAverages,
@@ -351,7 +379,7 @@ export function computeStudentOverallAverage(
   if (scores.length === 0) {
     return { average: null, qualitative: getQualitativeScale(null) };
   }
-  const average = Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2));
+  const average = truncateToTwoDecimals(scores.reduce((a, b) => a + b, 0) / scores.length);
   return { average, qualitative: getQualitativeScale(average) };
 }
 
@@ -512,3 +540,192 @@ export function computeEarlyAlertFinalScore(
     capApplied: tope,
   };
 }
+
+export interface RatBlockSimulation {
+  mode: MieeReinforcementMode;
+  activityType: ActivityType;
+  activityTypeLabel: string;
+  initialCount: number;
+  resultingCount: number;
+  initialBlockAvg: number | null;
+  resultingBlockAvg: number | null;
+  insumoFinalScore: number | null;
+  capApplied: number;
+  blockCappedAtSeven: boolean;
+  initialPreservedScore: number;
+  summaryText: string;
+}
+
+export function computeRatBlockSimulation(params: {
+  studentId: string;
+  subjectId: string;
+  periodId: string;
+  activityType: ActivityType;
+  targetActivityId?: string;
+  ratActivityId?: string;
+  initialScore: number;
+  reinforcementScore: number | null;
+  evalOrigin: EarlyAlertEvalOrigin;
+  mieeMode: MieeReinforcementMode;
+  activities: Activity[];
+  grades: GradeEntry[];
+  scaleMax: number;
+}): RatBlockSimulation {
+  const {
+    studentId,
+    subjectId,
+    periodId,
+    activityType,
+    targetActivityId,
+    ratActivityId,
+    initialScore,
+    reinforcementScore,
+    evalOrigin,
+    mieeMode,
+    activities,
+    grades,
+    scaleMax,
+  } = params;
+
+  const ini = truncateToTwoDecimals(initialScore);
+  const scale = scaleMax || 10;
+  const actsOfType = activities.filter(
+    (a) => a.subjectId === subjectId && a.periodId === periodId && a.type === activityType
+  );
+  const directCalc = computeEarlyAlertFinalScore(ini, reinforcementScore, evalOrigin);
+  const label = ACTIVITY_TYPE_LABELS[activityType];
+
+  if (mieeMode === 'insumo_adicional') {
+    const nonRatScores: number[] = [];
+    const otherRatScores: number[] = [];
+    for (const act of actsOfType) {
+      if (ratActivityId && act.id === ratActivityId) continue;
+      const entry = grades.find((g) => g.studentId === studentId && g.activityId === act.id);
+      if (entry && entry.score !== null && !Number.isNaN(entry.score)) {
+        const norm = truncateToTwoDecimals((entry.score / (act.maxScore || 10)) * scale);
+        if (act.id.startsWith('act-rat-')) {
+          otherRatScores.push(norm);
+        } else {
+          nonRatScores.push(norm);
+        }
+      }
+    }
+
+    const baseScores =
+      nonRatScores.length + otherRatScores.length > 0
+        ? [...nonRatScores, ...otherRatScores]
+        : [ini];
+    const initialCount = baseScores.length;
+    const initialBlockAvg = truncateToTwoDecimals(
+      baseScores.reduce((acc, s) => acc + s, 0) / initialCount
+    );
+
+    if (reinforcementScore === null || Number.isNaN(reinforcementScore)) {
+      return {
+        mode: mieeMode,
+        activityType,
+        activityTypeLabel: label,
+        initialCount,
+        resultingCount: initialCount,
+        initialBlockAvg,
+        resultingBlockAvg: null,
+        insumoFinalScore: null,
+        capApplied: 7.0,
+        blockCappedAtSeven: false,
+        initialPreservedScore: ini,
+        summaryText: `Sin nota de refuerzo ingresada. Bloque ${label} actual (${initialCount} insumos): ${initialBlockAvg.toFixed(2)}.`,
+      };
+    }
+
+    const reinf = truncateToTwoDecimals(reinforcementScore);
+    const nonRatAvg =
+      nonRatScores.length > 0
+        ? truncateToTwoDecimals(nonRatScores.reduce((acc, s) => acc + s, 0) / nonRatScores.length)
+        : ini;
+    const afterScores = [...baseScores, reinf];
+    const resultingCount = afterScores.length;
+    const rawAfter = truncateToTwoDecimals(
+      afterScores.reduce((acc, s) => acc + s, 0) / resultingCount
+    );
+    const needsCap = nonRatScores.length === 0 || nonRatAvg < 7.0;
+    const blockCappedAtSeven = needsCap && rawAfter > 7.0;
+    const resultingBlockAvg = blockCappedAtSeven ? 7.0 : rawAfter;
+
+    const summaryText = `Opción A (5.º Insumo en ${label}): Nota inicial ${ini.toFixed(2)} respaldada intacta + Refuerzo ${reinf.toFixed(2)} -> Bloque de ${initialCount} a ${resultingCount} insumos (${initialBlockAvg.toFixed(2)} -> ${resultingBlockAvg.toFixed(2)}${blockCappedAtSeven ? ', tope 7,00 Art. 10' : ''}).`;
+
+    return {
+      mode: mieeMode,
+      activityType,
+      activityTypeLabel: label,
+      initialCount,
+      resultingCount,
+      initialBlockAvg,
+      resultingBlockAvg,
+      insumoFinalScore: reinf,
+      capApplied: 7.0,
+      blockCappedAtSeven,
+      initialPreservedScore: ini,
+      summaryText,
+    };
+  }
+
+  // Opción B: Promedio Directo con el Insumo Afectado (Tope 7,00 / 9,00 en mejora directa)
+  const initialScoresList: number[] = [];
+  const afterScoresList: number[] = [];
+  let matchedTarget = false;
+
+  for (const act of actsOfType) {
+    if (ratActivityId && act.id === ratActivityId && targetActivityId) continue;
+    const entry = grades.find((g) => g.studentId === studentId && g.activityId === act.id);
+    if (targetActivityId && act.id === targetActivityId) {
+      matchedTarget = true;
+      initialScoresList.push(ini);
+      afterScoresList.push(directCalc.finalScore ?? ini);
+    } else if (entry && entry.score !== null && !Number.isNaN(entry.score)) {
+      const norm = truncateToTwoDecimals((entry.score / (act.maxScore || 10)) * scale);
+      initialScoresList.push(norm);
+      afterScoresList.push(norm);
+    }
+  }
+
+  if (!matchedTarget) {
+    initialScoresList.push(ini);
+    afterScoresList.push(directCalc.finalScore ?? ini);
+  }
+
+  const count = initialScoresList.length;
+  const initialBlockAvg = truncateToTwoDecimals(
+    initialScoresList.reduce((acc, s) => acc + s, 0) / count
+  );
+  const resultingBlockAvg =
+    directCalc.finalScore !== null
+      ? truncateToTwoDecimals(afterScoresList.reduce((acc, s) => acc + s, 0) / count)
+      : null;
+  const wasCapped =
+    reinforcementScore !== null &&
+    directCalc.finalScore !== null &&
+    truncateToTwoDecimals((ini + truncateToTwoDecimals(reinforcementScore)) / 2) >
+      directCalc.capApplied &&
+    ini < directCalc.capApplied;
+
+  const summaryText =
+    reinforcementScore !== null && directCalc.finalScore !== null && resultingBlockAvg !== null
+      ? `Opción B (Promedio Directo en ${label}): Inicial ${ini.toFixed(2)} + Refuerzo ${truncateToTwoDecimals(reinforcementScore).toFixed(2)} -> Insumo ${directCalc.finalScore.toFixed(2)} (tope ${directCalc.capApplied.toFixed(2)}); Bloque ${initialBlockAvg.toFixed(2)} -> ${resultingBlockAvg.toFixed(2)}. Respaldo inicial conservado.`
+      : `Sin nota de refuerzo ingresada. Bloque ${label} actual (${count} insumos): ${initialBlockAvg.toFixed(2)}.`;
+
+  return {
+    mode: mieeMode,
+    activityType,
+    activityTypeLabel: label,
+    initialCount: count,
+    resultingCount: count,
+    initialBlockAvg,
+    resultingBlockAvg,
+    insumoFinalScore: directCalc.finalScore,
+    capApplied: directCalc.capApplied,
+    blockCappedAtSeven: wasCapped,
+    initialPreservedScore: ini,
+    summaryText,
+  };
+}
+

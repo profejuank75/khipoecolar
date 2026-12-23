@@ -78,10 +78,11 @@ service cloud.firestore {
         isValidId(data.activePeriodId) &&
         data.evaluationModel is map &&
         data.evaluationModel.keys().hasAll(['presetId', 'lawReferenceName', 'regimeLabel', 'scaleMax', 'passingScore', 'weights']) &&
-        data.evaluationModel.keys().hasOnly(['presetId', 'lawReferenceName', 'regimeLabel', 'scaleMax', 'passingScore', 'weights']) &&
+        data.evaluationModel.keys().hasOnly(['presetId', 'lawReferenceName', 'regimeLabel', 'scaleMax', 'passingScore', 'weights', 'mieeReinforcementMode']) &&
         data.evaluationModel.presetId is string && data.evaluationModel.presetId.size() <= 40 &&
         data.evaluationModel.lawReferenceName is string && data.evaluationModel.lawReferenceName.size() <= 160 &&
         data.evaluationModel.regimeLabel is string && data.evaluationModel.regimeLabel.size() <= 160 &&
+        (!('mieeReinforcementMode' in data.evaluationModel) || (data.evaluationModel.mieeReinforcementMode is string && data.evaluationModel.mieeReinforcementMode in ['insumo_adicional', 'promedio_insumo_tope_7'])) &&
         data.evaluationModel.scaleMax is number && data.evaluationModel.scaleMax > 0 && data.evaluationModel.scaleMax <= 100 &&
         data.evaluationModel.passingScore is number && data.evaluationModel.passingScore >= 0 && data.evaluationModel.passingScore <= 100 &&
         data.evaluationModel.weights is map &&
@@ -294,6 +295,7 @@ service cloud.firestore {
           'planItems', 'logro', 'dificultad', 'sugerencia', 'decision', 'obsNota',
           'ppffNotifFinal', 'deceResponsible', 'directorArea', 'authorityName',
           'consolidatedReport', 'notificationLogs', 'digitalSignature',
+          'mieeMode', 'syncedActivityId', 'gradebookSyncSummary', 'reportEmittedAt',
           'startDate', 'endDate', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.studentId) &&
@@ -353,6 +355,10 @@ service cloud.firestore {
           data.digitalSignature.verificationCode is string && data.digitalSignature.verificationCode.size() <= 80 &&
           data.digitalSignature.qrPayload is string && data.digitalSignature.qrPayload.size() <= 600
         )) &&
+        (!('mieeMode' in data) || (data.mieeMode is string && data.mieeMode in ['insumo_adicional', 'promedio_insumo_tope_7'])) &&
+        (!('syncedActivityId' in data) || isValidId(data.syncedActivityId)) &&
+        (!('gradebookSyncSummary' in data) || (data.gradebookSyncSummary is string && data.gradebookSyncSummary.size() <= 300)) &&
+        (!('reportEmittedAt' in data) || (data.reportEmittedAt is string && data.reportEmittedAt.size() <= 40)) &&
         data.startDate is string && data.startDate.size() <= 16 &&
         data.endDate is string && data.endDate.size() <= 16 &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
@@ -558,7 +564,8 @@ service cloud.firestore {
               'attendanceDays', 'attendanceNote', 'planItems', 'logro', 'dificultad',
               'sugerencia', 'decision', 'obsNota', 'ppffNotifFinal', 'deceResponsible',
               'directorArea', 'authorityName', 'consolidatedReport', 'notificationLogs',
-              'digitalSignature', 'startDate', 'endDate', 'activityId', 'activityTitle',
+              'digitalSignature', 'mieeMode', 'syncedActivityId', 'gradebookSyncSummary',
+              'reportEmittedAt', 'startDate', 'endDate', 'activityId', 'activityTitle',
               'updatedAt'
             ])
           );

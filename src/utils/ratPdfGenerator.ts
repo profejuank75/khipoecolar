@@ -412,7 +412,16 @@ export async function generateRatOfficialPdf(
   });
   cursorY -= 38;
 
-  const decisionText = `Decision Tecnica: ${decisionObj?.label ?? alertCase.decision} | Observacion en calificacion: ${alertCase.obsNota || '-'} | Compromiso PPFF: ${alertCase.guardianAgreement || '-'}`;
+  const mieeModeLabel =
+    alertCase.mieeMode === 'promedio_insumo_tope_7'
+      ? 'Opción B (MIEE): Promedio directo con el insumo afectado (tope 7,00)'
+      : 'Opción A (MIEE): 5.º Insumo / Insumo adicional de refuerzo (nota inicial respaldada)';
+  const syncText = alertCase.gradebookSyncSummary
+    ? `Sincronización Libro de Notas: ${alertCase.gradebookSyncSummary}${
+        alertCase.reportEmittedAt ? ` (${alertCase.reportEmittedAt})` : ''
+      }`
+    : 'Sincronización Libro de Notas: Pendiente de emisión oficial en Punto 5';
+  const decisionText = `Modalidad MIEE: ${mieeModeLabel} | ${syncText} | Decisión Técnica: ${decisionObj?.label ?? alertCase.decision} | Observación en calificación: ${alertCase.obsNota || '-'} | Compromiso PPFF: ${alertCase.guardianAgreement || '-'}`;
   const decLines = wrapLines(decisionText, fontRegular, 7.6, contentWidth - 12);
   const decH = decLines.length * 10 + 10;
   ensureSpace(decH + 6);
@@ -626,10 +635,21 @@ export async function generateRatOfficialPdf(
 
   // Section 5: Results & Consolidated Report
   drawSectionHeading('5. RESULTADOS DE MEJORA E INFORME MENSUAL CONSOLIDADO');
+  const mieeSection5Label =
+    alertCase.mieeMode === 'promedio_insumo_tope_7'
+      ? 'Opción B: Promedio directo con insumo afectado (tope 7,00)'
+      : 'Opción A: 5.º insumo / insumo adicional de refuerzo (nota inicial respaldada)';
   const resultsText = [
+    `Modalidad MIEE aplicada: ${mieeSection5Label}`,
+    `Sincronización automática en Libro de Notas: ${
+      alertCase.gradebookSyncSummary || 'Pendiente de emisión oficial en Punto 5'
+    }`,
+    `Fecha/hora de emisión del informe: ${
+      alertCase.reportEmittedAt || 'Borrador previo a emisión'
+    }`,
     `Logro observado: ${alertCase.logro || '-'}`,
     `Dificultad identificada: ${alertCase.dificultad || '-'}`,
-    `Sugerencia pedagogica y familiar: ${alertCase.sugerencia || '-'}`,
+    `Sugerencia pedagógica y familiar: ${alertCase.sugerencia || '-'}`,
     '',
     alertCase.consolidatedReport || 'Sin informe mensual redactado.',
   ].join('\n');

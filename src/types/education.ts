@@ -18,6 +18,8 @@ export type LawPresetId =
   | 'competencias_60_40'
   | 'personalizado';
 
+export type MieeReinforcementMode = 'insumo_adicional' | 'promedio_insumo_tope_7';
+
 export type UserRole = 'docente' | 'coordinador';
 
 export type SubjectIllustrationType =
@@ -64,6 +66,7 @@ export interface EvaluationModel {
   scaleMax: number;
   passingScore: number;
   weights: EvaluationWeights;
+  mieeReinforcementMode?: MieeReinforcementMode;
 }
 
 export interface Course {
@@ -234,6 +237,10 @@ export interface EarlyAlertCase {
   consolidatedReport: string;
   notificationLogs?: EarlyAlertNotificationLog[];
   digitalSignature?: EarlyAlertDigitalSignature;
+  mieeMode?: MieeReinforcementMode;
+  syncedActivityId?: string;
+  gradebookSyncSummary?: string;
+  reportEmittedAt?: string;
   startDate: string;
   endDate: string;
   updatedAt: string;

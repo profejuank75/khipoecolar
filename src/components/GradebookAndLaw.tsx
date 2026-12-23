@@ -20,9 +20,11 @@ import {
 import {
   Activity,
   ActivityType,
+  EarlyAlertCase,
   EarlyAlertPrefill,
   EvaluationWeights,
   LawPresetId,
+  MieeReinforcementMode,
 } from '../types/education';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
 
@@ -35,12 +37,16 @@ interface GradebookAndLawProps {
 interface GradeScoreInputProps {
   value: number | null | undefined;
   submitted?: boolean;
+  isRatActivity?: boolean;
+  backupHint?: string;
   onChange: (nextScore: number | null) => void;
 }
 
 const GradeScoreInput: React.FC<GradeScoreInputProps> = ({
   value,
   submitted,
+  isRatActivity,
+  backupHint,
   onChange,
 }) => {
   const [draft, setDraft] = useState<string>(
@@ -98,7 +104,13 @@ const GradeScoreInput: React.FC<GradeScoreInputProps> = ({
           }
         }}
         className={`w-16 px-2 py-1 text-right font-mono text-xs sm:text-sm border rounded-md tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white ${
-          submitted ? 'border-emerald-300' : 'border-slate-200'
+          submitted
+            ? 'border-emerald-300'
+            : isRatActivity
+              ? 'border-blue-300'
+              : backupHint
+                ? 'border-amber-300'
+                : 'border-slate-200'
         }`}
       />
       {submitted && (
@@ -106,9 +118,55 @@ const GradeScoreInput: React.FC<GradeScoreInputProps> = ({
           Entregado
         </span>
       )}
+      {isRatActivity && (
+        <span className="text-[10px] font-medium text-blue-700 leading-none whitespace-nowrap">
+          Refuerzo RAT
+        </span>
+      )}
+      {backupHint && (
+        <span className="text-[10px] font-mono tabular-nums text-amber-700 leading-none whitespace-nowrap">
+          {backupHint}
+        </span>
+      )}
     </div>
   );
 };
+
+function extractRatBackupMeta(
+  activityId: string,
+  observation: string | undefined,
+  syncedAlert?: EarlyAlertCase
+): { isRat: boolean; hint?: string } {
+  const isRatAct = activityId.startsWith('act-rat-');
+  const obs = observation ?? '';
+  if (obs.includes('Nota inicial respaldada:')) {
+    const match = obs.match(/Nota inicial respaldada:\s*([\d.,]+)/);
+    return {
+      isRat: isRatAct,
+      hint: match ? `Respaldo: ${match[1]}` : 'Con respaldo RAT',
+    };
+  }
+  if (obs.includes('respaldada intacta')) {
+    const match = obs.match(/Nota inicial\s*([\d.,]+)/);
+    return {
+      isRat: true,
+      hint: match ? `Inic. ${match[1]} intacta` : undefined,
+    };
+  }
+  if (isRatAct) {
+    return {
+      isRat: true,
+      hint: syncedAlert ? `Inic. ${syncedAlert.initialScore.toFixed(2)} intacta` : undefined,
+    };
+  }
+  if (syncedAlert?.syncedActivityId === activityId && syncedAlert.reportEmittedAt) {
+    return {
+      isRat: false,
+      hint: `Respaldo: ${syncedAlert.initialScore.toFixed(2)}`,
+    };
+  }
+  return { isRat: false };
+}
 
 const ITEM_GROUP_STYLES: Record<
   ActivityType,
@@ -169,7 +227,9 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
         a.studentId === studentId &&
         a.subjectId === subjectIdArg &&
         a.periodId === state.activePeriodId &&
-        (activityId ? a.activityId === activityId : true)
+        (activityId
+          ? a.activityId === activityId || a.syncedActivityId === activityId
+          : true)
     );
 
   const buildActivityPrefill = (
@@ -461,6 +521,12 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                 Tareas {weights.tarea}% · Lecciones {weights.leccion}% · Act. Individuales{' '}
                 {weights.taller}% · Act. Grupales {weights.proyecto}% {' · '}
                 <strong className="text-slate-700">Sumativo:</strong> Examen {weights.examen}%
+                {' · '}
+                <strong className="text-slate-700">Refuerzo RAT (MIEE):</strong>{' '}
+                {(state.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional') ===
+                'insumo_adicional'
+                  ? 'Opción A (5.º Insumo Adicional)'
+                  : 'Opción B (Promedio Insumo Tope 7,00)'}
               </div>
             </div>
           </div>
@@ -520,6 +586,53 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                 </div>
               ))}
             </div>
+
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <div className="text-xs font-semibold text-slate-800">
+                Regla Institucional MIEE para Colocación Automática de Refuerzo RAT (AM 082-A Art. 10)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(
+                  [
+                    {
+                      id: 'insumo_adicional' as MieeReinforcementMode,
+                      title: 'Opción A: 5.º Insumo / Insumo Adicional RAT',
+                      desc: 'Mantiene la calificación baja original intacta como respaldo y añade un insumo adicional de refuerzo al bloque (tope 7,00 cuando el promedio previo era < 7,00).',
+                    },
+                    {
+                      id: 'promedio_insumo_tope_7' as MieeReinforcementMode,
+                      title: 'Opción B: Promedio Directo sobre Insumo (Tope 7,00)',
+                      desc: 'Conserva el número exacto de insumos y registra el promedio truncado inicial + refuerzo (tope 7,00 / 9,00 mejora directa), guardando la nota inicial en observación.',
+                    },
+                  ]
+                ).map((opt) => {
+                  const activeMode =
+                    state.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional';
+                  const selected = activeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        updateEvaluationModel({
+                          ...state.evaluationModel,
+                          mieeReinforcementMode: opt.id,
+                        })
+                      }
+                      className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-blue-50/70 border-blue-600'
+                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">{opt.title}</div>
+                      <div className="text-[11px] text-slate-600 mt-1">{opt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {weightSum !== 100 && (
               <p className="text-xs font-medium text-red-700">
                 La suma de ponderaciones es {weightSum}%. Ajústala a 100% para cumplir con
@@ -796,18 +909,28 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                               score !== null &&
                               score !== undefined &&
                               (score < 7 || (act.type === 'examen' && score > 7 && score < 9));
-                            const existingActAlert = needsRat
-                              ? findExistingAlert(student.id, activeSubject.id, act.id)
-                              : undefined;
+                            const existingActAlert = findExistingAlert(
+                              student.id,
+                              activeSubject.id,
+                              act.id
+                            );
+                            const ratMeta = extractRatBackupMeta(
+                              act.id,
+                              entry?.observation,
+                              existingActAlert
+                            );
                             return (
                               <td
                                 key={act.id}
-                                className="py-2 px-2.5 text-right border-r border-slate-100"
+                                title={entry?.observation || undefined}
+                                className="py-2 px-2.5 text-right border-r border-slate-100 align-top"
                               >
-                                <div className="inline-flex items-center justify-end gap-1">
+                                <div className="inline-flex items-start justify-end gap-1">
                                   <GradeScoreInput
                                     value={entry?.score}
                                     submitted={entry?.submittedByStudent}
+                                    isRatActivity={ratMeta.isRat}
+                                    backupHint={ratMeta.hint}
                                     onChange={(nextScore) =>
                                       upsertGrade(student.id, act.id, nextScore)
                                     }
@@ -1279,9 +1402,16 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                           score !== null &&
                           score !== undefined &&
                           (score < 7 || (act.type === 'examen' && score > 7 && score < 9));
-                        const existingActAlert = needsRat
-                          ? findExistingAlert(activeStudent.id, activeSubject.id, act.id)
-                          : undefined;
+                        const existingActAlert = findExistingAlert(
+                          activeStudent.id,
+                          activeSubject.id,
+                          act.id
+                        );
+                        const ratMeta = extractRatBackupMeta(
+                          act.id,
+                          entry?.observation,
+                          existingActAlert
+                        );
                         return (
                           <div
                             key={act.id}
@@ -1299,11 +1429,19 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                                     Entregada
                                   </span>
                                 )}
+                                {entry?.observation && (
+                                  <span className="text-[11px] text-amber-800 font-medium">
+                                    {entry.observation}
+                                  </span>
+                                )}
                               </div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <GradeScoreInput
                                 value={entry?.score}
+                                submitted={entry?.submittedByStudent}
+                                isRatActivity={ratMeta.isRat}
+                                backupHint={ratMeta.hint}
                                 onChange={(nextScore) =>
                                   upsertGrade(activeStudent.id, act.id, nextScore)
                                 }
