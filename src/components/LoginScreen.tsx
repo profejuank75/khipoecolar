@@ -9,7 +9,12 @@ import {
   Smartphone,
   UserCheck,
 } from 'lucide-react';
-import { TeacherProfile, UserRole } from '../types/education';
+import {
+  ALL_USER_ROLES,
+  TeacherProfile,
+  USER_ROLE_LABELS,
+  UserRole,
+} from '../types/education';
 import { KhipuLogo } from './KhipuLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
@@ -44,9 +49,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return null;
     }
 
-    const found = teachers.find(
-      (t) => t.cedula === cleanCedula && t.password === cleanPass
-    );
+    const found = teachers.find((t) => {
+      const storedCedula = (t.cedula ?? '').trim();
+      const storedPassword = (t.password || t.cedula || '').trim();
+      return storedCedula === cleanCedula && storedPassword === cleanPass;
+    });
 
     if (!found) {
       setError('Número de cédula o clave incorrectos. Verifica tus credenciales.');
@@ -221,33 +228,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label
+                htmlFor="login-role-select"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
                 Perfil de Ingreso Inicial
               </label>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setSelectedRole('docente')}
-                  className={`py-2 text-xs font-medium rounded-lg transition-colors ${
-                    selectedRole === 'docente'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+              <div className="relative">
+                <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  id="login-role-select"
+                  value={selectedRole}
+                  onChange={(e) => setSelectedRole(e.target.value as UserRole)}
+                  className="w-full pl-10 pr-4 py-3 text-sm font-medium border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 bg-slate-50/50 text-slate-800"
                 >
-                  Docente (Mis Cursos)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRole('coordinador')}
-                  className={`py-2 text-xs font-medium rounded-lg transition-colors ${
-                    selectedRole === 'coordinador'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Coordinador Académico
-                </button>
+                  {ALL_USER_ROLES.map((role) => (
+                    <option key={role} value={role}>
+                      {USER_ROLE_LABELS[role]}
+                    </option>
+                  ))}
+                </select>
               </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Si cuentas con varios roles institucionales (Tutor, Rector, Inspector, DECE, Secretaría), podrás alternar desde tu sesión.
+              </p>
             </div>
 
             {error && (

@@ -2,10 +2,15 @@ import {
   Activity,
   ActivityType,
   DayOfWeek,
+  EarlyAlertCase,
   EarlyAlertEvalOrigin,
   EvaluationModel,
+  EvaluationWeights,
   GradeEntry,
+  GradeImprovementProcedure,
+  GradeImprovementStatus,
   LawPresetId,
+  MieeConfig,
   MieeReinforcementMode,
   QualitativeCode,
   ScheduleSlot,
@@ -728,4 +733,289 @@ export function computeRatBlockSimulation(params: {
     summaryText,
   };
 }
+
+export const DEFAULT_ANDES_MIEE_CONFIG: MieeConfig = {
+  documentTitle: 'Modelo Institucional de Evaluación Educativa (MIEE) Andes College 2026–2030',
+  actaNumber: '',
+  approvalDate: '',
+  validityPeriod: '2026–2030',
+  version: '1.0-borrador',
+  effectiveDate: '2026-09-01',
+  levelsSummary: 'Preparatoria, Elemental, Básica Media, Básica Superior y BGU',
+  status: 'borrador',
+  projectIncludedInSummative: true,
+  formativeMaxPerTrimester: 2,
+  formativeMaxPerYear: 6,
+  formativeEvidenceCountMid: 2,
+  formativeEvidenceCountLow: 3,
+  summativeDirectMin: 7.01,
+  summativeDirectMax: 8.99,
+  summativeDirectCap: 9.0,
+  summativeDirectMaxPerSubject: 1,
+  summativeDirectMaxOverall: 3,
+  summativeDirectRequestBusinessDays: 2,
+  summativeReinfMin: 0.01,
+  summativeReinfMax: 6.99,
+  summativeReinfCap: 7.0,
+  summativeReinfFormula: 'promedio_2',
+  summativeReinfMaxPerSubject: 2,
+  summativeReinfMaxOverall: 6,
+  summativeReinfRequestBusinessDays: 2,
+  summativeReinfApplyDays: 5,
+  preserveOriginalIfLower: true,
+  excludeSupletorio: true,
+  exactSevenAction: 'revision_institucional',
+  alertMissingConsecutive: 2,
+  alertMissingAccumulated: 3,
+  alertQualitativeRange: 'E- a C+',
+  changeLog: [
+    {
+      at: '2026-12-23',
+      actor: 'Sistema KhipuEscolar',
+      role: 'coordinador',
+      action: 'Configuración inicial',
+      summary:
+        'Plantilla piloto Unidad Educativa Andes College (70% formativo / 30% sumativo con proyecto interdisciplinar incluido). Acta de aprobación pendiente de registro.',
+    },
+  ],
+};
+
+export interface MieeNormativeWarning {
+  severity: 'error' | 'warning';
+  title: string;
+  detail: string;
+}
+
+export function getMieeNormativeWarnings(
+  miee: MieeConfig,
+  weights: EvaluationWeights
+): MieeNormativeWarning[] {
+  const warnings: MieeNormativeWarning[] = [];
+  const formativeSum =
+    (weights.tarea ?? 0) +
+    (weights.leccion ?? 0) +
+    (weights.taller ?? 0) +
+    (weights.proyecto ?? 0);
+  const summativeSum = (weights.interdisciplinar ?? 0) + (weights.examen ?? 0);
+  const totalSum = formativeSum + summativeSum;
+
+  if (totalSum !== 100) {
+    warnings.push({
+      severity: 'error',
+      title: 'Ponderación total distinta del 100%',
+      detail: `La suma actual es ${totalSum}% (Formativo ${formativeSum}% + Sumativo ${summativeSum}%). Ajusta los componentes a 100% antes de activar.`,
+    });
+  }
+
+  if (miee.projectIncludedInSummative && (weights.interdisciplinar ?? 0) > 0 && summativeSum !== 30) {
+    warnings.push({
+      severity: 'warning',
+      title: 'Distribución 70% / 30% (Andes College)',
+      detail: `El proyecto interdisciplinar (${weights.interdisciplinar}%) forma parte del 30% sumativo. Actualmente Sumativo suma ${summativeSum}% y Formativo ${formativeSum}%.`,
+    });
+  }
+
+  if (miee.summativeReinfFormula === 'promedio_3_miee_644') {
+    warnings.push({
+      severity: 'error',
+      title: 'Incompatibilidad normativa: §6.4.4 vs. AM 2026-00082-A Art. 13',
+      detail:
+        'El apartado 6.4.4 del MIEE prevé promedio de 3 calificaciones, pero el Acuerdo MINEDEC-2026-00082-A Art. 13 y el Instructivo 2026 disponen promedio de 2 (nota inicial + evaluación adicional) con tope 7,00. Debe actualizarse a promedio de 2 antes de activar en producción.',
+    });
+  }
+
+  if (miee.summativeReinfCap > 7.0) {
+    warnings.push({
+      severity: 'error',
+      title: 'Tope fuera de normativa en mejora sumativa con refuerzo',
+      detail: 'El máximo permitido por el Art. 13 del AM 2026-00082-A es 7,00 sobre 10.',
+    });
+  }
+
+  if (miee.summativeDirectCap > 9.0) {
+    warnings.push({
+      severity: 'error',
+      title: 'Tope fuera de normativa en mejora directa sumativa',
+      detail: 'El máximo permitido por el Instructivo 2026 para mejora directa es 9,00 sobre 10.',
+    });
+  }
+
+  if (!miee.actaNumber.trim()) {
+    warnings.push({
+      severity: 'warning',
+      title: 'Acta de aprobación sin registrar',
+      detail:
+        'La copia consultada del MIEE tiene el número de acta pendiente. Secretaría o Rectorado deben registrar el acta antes de la aprobación oficial.',
+    });
+  }
+
+  return warnings;
+}
+
+export interface GradeImprovementCalculation {
+  finalScore: number;
+  status: GradeImprovementStatus;
+  formulaApplied: string;
+  warning?: string;
+}
+
+export function computeGradeImprovement(params: {
+  originalScore: number;
+  additionalScore: number | null;
+  procedure: GradeImprovementProcedure;
+  miee: MieeConfig;
+}): GradeImprovementCalculation {
+  const { originalScore, additionalScore, procedure, miee } = params;
+  const orig = truncateToTwoDecimals(Math.max(0, Math.min(10, originalScore)));
+
+  if (additionalScore === null || Number.isNaN(additionalScore)) {
+    return {
+      finalScore: orig,
+      status: 'sin_concluir',
+      formulaApplied: 'Pendiente de evaluación adicional',
+    };
+  }
+
+  const add = truncateToTwoDecimals(Math.max(0, Math.min(10, additionalScore)));
+
+  // Exact 7.00 case is not invented by formula — escalate to institutional review
+  if (orig === 7.0 && procedure !== 'formativa') {
+    return {
+      finalScore: orig,
+      status: 'revision_institucional',
+      formulaApplied: 'Caso exacto 7,00 · Remitido a revisión institucional',
+      warning:
+        'La nota exacta de 7,00 no entra automáticamente en mejora directa (7,01–8,99) ni con refuerzo (0,01–6,99). Requiere revisión institucional.',
+    };
+  }
+
+  if (procedure === 'sumativa_directa') {
+    if (orig < miee.summativeDirectMin || orig > miee.summativeDirectMax) {
+      return {
+        finalScore: orig,
+        status: 'revision_institucional',
+        formulaApplied: `Fuera de rango mejora directa (${miee.summativeDirectMin.toFixed(2)}–${miee.summativeDirectMax.toFixed(2)})`,
+        warning: `La mejora directa sumativa aplica únicamente a calificaciones entre ${miee.summativeDirectMin.toFixed(2)} y ${miee.summativeDirectMax.toFixed(2)}.`,
+      };
+    }
+    const rawAvg = truncateToTwoDecimals((orig + add) / 2);
+    const capped = Math.min(rawAvg, miee.summativeDirectCap);
+    const finalScore = miee.preserveOriginalIfLower && capped < orig ? orig : capped;
+    const status: GradeImprovementStatus =
+      finalScore > orig ? 'mejorada' : 'requiere_seguimiento';
+    return {
+      finalScore,
+      status,
+      formulaApplied: `(${orig.toFixed(2)} + ${add.toFixed(2)}) / 2 = ${rawAvg.toFixed(2)}${rawAvg > miee.summativeDirectCap ? ` -> tope ${miee.summativeDirectCap.toFixed(2)}` : ''}${miee.preserveOriginalIfLower && capped < orig ? ' (se conserva original)' : ''}`,
+    };
+  }
+
+  if (procedure === 'sumativa_refuerzo') {
+    if (orig < miee.summativeReinfMin || orig > miee.summativeReinfMax) {
+      return {
+        finalScore: orig,
+        status: 'revision_institucional',
+        formulaApplied: `Fuera de rango refuerzo sumativo (${miee.summativeReinfMin.toFixed(2)}–${miee.summativeReinfMax.toFixed(2)})`,
+        warning: `La mejora sumativa con refuerzo aplica únicamente entre ${miee.summativeReinfMin.toFixed(2)} y ${miee.summativeReinfMax.toFixed(2)}.`,
+      };
+    }
+    const rawAvg = truncateToTwoDecimals((orig + add) / 2);
+    const capped = Math.min(rawAvg, miee.summativeReinfCap);
+    const finalScore = miee.preserveOriginalIfLower && capped < orig ? orig : capped;
+    const status: GradeImprovementStatus =
+      finalScore >= 7.0 ? 'mejorada' : 'requiere_seguimiento';
+    return {
+      finalScore,
+      status,
+      formulaApplied: `(${orig.toFixed(2)} + ${add.toFixed(2)}) / 2 = ${rawAvg.toFixed(2)}${rawAvg > miee.summativeReinfCap ? ` -> tope ${miee.summativeReinfCap.toFixed(2)}` : ''}${miee.preserveOriginalIfLower && capped < orig ? ' (se conserva original)' : ''}`,
+    };
+  }
+
+  // Formativa improvement (MIEE §6.2.7 parameterized)
+  const rawAvg = truncateToTwoDecimals((orig + add) / 2);
+  const cap = orig < 7.0 ? 7.0 : 9.0;
+  const capped = orig < 7.0 ? Math.min(rawAvg, cap) : rawAvg;
+  const finalScore = miee.preserveOriginalIfLower && capped < orig ? orig : capped;
+  const status: GradeImprovementStatus =
+    finalScore >= 7.0 && finalScore >= orig ? 'mejorada' : 'requiere_seguimiento';
+
+  return {
+    finalScore,
+    status,
+    formulaApplied: `Formativa (${orig.toFixed(2)} + ${add.toFixed(2)}) / 2 = ${rawAvg.toFixed(2)}${orig < 7.0 && rawAvg > 7.0 ? ' -> tope 7,00 (Art. 10)' : ''}${miee.preserveOriginalIfLower && capped < orig ? ' (se conserva original)' : ''}`,
+  };
+}
+
+export interface EarlyAlertLevelInfo {
+  level: 1 | 2 | 3;
+  shortLabel: string;
+  label: string;
+  responsible: string;
+  tone: 'blue' | 'amber' | 'red';
+}
+
+export function getEarlyAlertMieeLevel(alert: EarlyAlertCase): EarlyAlertLevelInfo {
+  if (alert.decision === 'dece' || alert.notifDECE || alert.initialScore <= 4.0) {
+    return {
+      level: 3,
+      shortLabel: 'Nivel 3',
+      label: 'Apoyo especializado',
+      responsible: 'Rectorado, Coordinación, DECE y familia',
+      tone: 'red',
+    };
+  }
+  const attendedDays = (alert.attendanceDays ?? []).filter(Boolean).length;
+  const persistentLow =
+    alert.finalScore !== null && alert.finalScore < 7.0;
+  if (
+    alert.moment === 'cierre_sumativa' ||
+    alert.notifGuardian ||
+    persistentLow ||
+    (alert.reportEmittedAt && attendedDays < 4)
+  ) {
+    return {
+      level: 2,
+      shortLabel: 'Nivel 2',
+      label: 'Intervención institucional',
+      responsible: 'Docente, tutor y Coordinación Académica',
+      tone: 'amber',
+    };
+  }
+  return {
+    level: 1,
+    shortLabel: 'Nivel 1',
+    label: 'Alerta preventiva',
+    responsible: 'Docente de asignatura',
+    tone: 'blue',
+  };
+}
+
+export function getImprovementStatusMeta(status: GradeImprovementStatus): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'mejorada':
+      return {
+        label: 'Mejorada',
+        className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      };
+    case 'requiere_seguimiento':
+      return {
+        label: 'Requiere seguimiento',
+        className: 'bg-amber-50 text-amber-800 border-amber-200',
+      };
+    case 'revision_institucional':
+      return {
+        label: 'Revisión institucional',
+        className: 'bg-purple-50 text-purple-800 border-purple-200',
+      };
+    default:
+      return {
+        label: 'Sin concluir',
+        className: 'bg-slate-100 text-slate-700 border-slate-200',
+      };
+  }
+}
+
 

@@ -9,6 +9,7 @@
         "academicYear": { "type": "string", "minLength": 4, "maxLength": 32 },
         "activePeriodId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "evaluationModel": { "type": "object", "description": "Modelo institucional de evaluación (incluye ponderación y modo MIEE RAT)." },
+        "mieeConfig": { "type": "object", "description": "Configuración institucional del MIEE (documento, reglas diferenciadas de mejora, alertas y bitácora)." },
         "periods": { "type": "array" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -18,7 +19,7 @@
     },
     "Teacher": {
       "title": "Teacher",
-      "description": "Perfil docente o de coordinación académica.",
+      "description": "Perfil docente, autoridad, tutor, DECE, secretaría o coordinación académica.",
       "type": "object",
       "properties": {
         "cedula": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{10}$" },
@@ -26,6 +27,7 @@
         "title": { "type": "string", "minLength": 2, "maxLength": 120 },
         "specialty": { "type": "string", "minLength": 2, "maxLength": 160 },
         "roles": { "type": "array" },
+        "tutorCourseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "avatarUrl": { "type": "string", "maxLength": 300 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -137,6 +139,7 @@
         "score": { "type": "number" },
         "observation": { "type": "string", "maxLength": 300 },
         "submittedByStudent": { "type": "boolean" },
+        "improvement": { "type": "object", "description": "Registro in situ de mejora de calificación (original, procedimiento, adicional, final, estado y trazabilidad)." },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

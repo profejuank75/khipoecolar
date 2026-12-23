@@ -20,7 +20,54 @@ export type LawPresetId =
 
 export type MieeReinforcementMode = 'insumo_adicional' | 'promedio_insumo_tope_7';
 
-export type UserRole = 'docente' | 'coordinador';
+export type UserRole =
+  | 'docente'
+  | 'tutor'
+  | 'rector'
+  | 'inspector'
+  | 'dece'
+  | 'coordinador'
+  | 'secretaria';
+
+export const ALL_USER_ROLES: UserRole[] = [
+  'docente',
+  'tutor',
+  'rector',
+  'inspector',
+  'dece',
+  'coordinador',
+  'secretaria',
+];
+
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  docente: 'Docente',
+  tutor: 'Tutor de Curso',
+  rector: 'Rector / Directivo',
+  inspector: 'Inspector',
+  dece: 'DECE',
+  coordinador: 'Coordinador Académico',
+  secretaria: 'Secretaría',
+};
+
+export function isManagementRole(role: UserRole): boolean {
+  return role === 'coordinador' || role === 'secretaria' || role === 'rector';
+}
+
+export function canViewMieeConfig(role: UserRole): boolean {
+  return role === 'rector' || role === 'coordinador' || role === 'secretaria';
+}
+
+export function canEditMieeRules(role: UserRole): boolean {
+  return role === 'rector' || role === 'coordinador';
+}
+
+export function canEditMieeDocument(role: UserRole): boolean {
+  return role === 'rector' || role === 'coordinador' || role === 'secretaria';
+}
+
+export function canApproveMieeConfig(role: UserRole): boolean {
+  return role === 'rector';
+}
 
 export type SubjectIllustrationType =
   | 'computacion'
@@ -38,6 +85,7 @@ export interface TeacherProfile {
   title: string;
   specialty: string;
   roles: UserRole[];
+  tutorCourseId?: string;
   avatarUrl?: string;
 }
 
@@ -67,6 +115,85 @@ export interface EvaluationModel {
   passingScore: number;
   weights: EvaluationWeights;
   mieeReinforcementMode?: MieeReinforcementMode;
+}
+
+export type MieeApprovalStatus = 'borrador' | 'aprobado';
+export type MieeSummativeReinfFormula = 'promedio_2' | 'promedio_3_miee_644';
+
+export interface MieeChangeLogEntry {
+  at: string;
+  actor: string;
+  role: UserRole;
+  action: string;
+  summary: string;
+}
+
+export interface MieeConfig {
+  documentTitle: string;
+  actaNumber: string;
+  approvalDate: string;
+  validityPeriod: string;
+  version: string;
+  effectiveDate: string;
+  levelsSummary: string;
+  status: MieeApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+  projectIncludedInSummative: boolean;
+  formativeMaxPerTrimester: number;
+  formativeMaxPerYear: number;
+  formativeEvidenceCountMid: number;
+  formativeEvidenceCountLow: number;
+  summativeDirectMin: number;
+  summativeDirectMax: number;
+  summativeDirectCap: number;
+  summativeDirectMaxPerSubject: number;
+  summativeDirectMaxOverall: number;
+  summativeDirectRequestBusinessDays: number;
+  summativeReinfMin: number;
+  summativeReinfMax: number;
+  summativeReinfCap: number;
+  summativeReinfFormula: MieeSummativeReinfFormula;
+  summativeReinfMaxPerSubject: number;
+  summativeReinfMaxOverall: number;
+  summativeReinfRequestBusinessDays: number;
+  summativeReinfApplyDays: number;
+  preserveOriginalIfLower: boolean;
+  excludeSupletorio: boolean;
+  exactSevenAction: 'revision_institucional';
+  alertMissingConsecutive: number;
+  alertMissingAccumulated: number;
+  alertQualitativeRange: string;
+  changeLog?: MieeChangeLogEntry[];
+}
+
+export type GradeImprovementProcedure =
+  | 'formativa'
+  | 'sumativa_directa'
+  | 'sumativa_refuerzo';
+
+export type GradeImprovementStatus =
+  | 'mejorada'
+  | 'requiere_seguimiento'
+  | 'sin_concluir'
+  | 'revision_institucional';
+
+export interface GradeImprovementRecord {
+  originalScore: number;
+  procedure: GradeImprovementProcedure;
+  additionalScore: number | null;
+  finalScore: number;
+  status: GradeImprovementStatus;
+  requestDate?: string;
+  requestedBy?: string;
+  approvedBy?: string;
+  reinforcementEvidence?: string;
+  formulaApplied: string;
+  ruleVersion: string;
+  updatedBy?: string;
+  updatedAt: string;
 }
 
 export interface Course {
@@ -135,6 +262,7 @@ export interface GradeEntry {
   score: number | null;
   observation?: string;
   submittedByStudent?: boolean;
+  improvement?: GradeImprovementRecord;
   updatedAt: string;
 }
 
@@ -275,6 +403,7 @@ export interface SchoolState {
   periods: AcademicPeriod[];
   activePeriodId: string;
   evaluationModel: EvaluationModel;
+  mieeConfig?: MieeConfig;
   courses: Course[];
   subjects: Subject[];
   schedule: ScheduleSlot[];

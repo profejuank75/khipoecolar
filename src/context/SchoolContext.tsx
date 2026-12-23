@@ -3,6 +3,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -27,7 +28,9 @@ import {
   EarlyAlertNotificationLog,
   EvaluationModel,
   GradeEntry,
+  GradeImprovementRecord,
   LawPresetId,
+  MieeConfig,
   MieeReinforcementMode,
   RealtimeEvent,
   ScheduleSlot,
@@ -38,6 +41,7 @@ import {
 } from '../types/education';
 import { INITIAL_SCHOOL_STATE } from '../data/seedData';
 import {
+  DEFAULT_ANDES_MIEE_CONFIG,
   LAW_PRESETS,
   computeEarlyAlertFinalScore,
   computeRatBlockSimulation,
@@ -223,11 +227,22 @@ interface SchoolContextValue {
   syncInitialDataToFirestore: () => Promise<void>;
   setActivePeriod: (periodId: string) => void;
   updateEvaluationModel: (model: EvaluationModel) => void;
+  updateMieeConfig: (miee: MieeConfig) => void;
   applyLawPreset: (presetId: LawPresetId) => void;
   addCourse: (course: Omit<Course, 'id' | 'order'>) => void;
   addSubject: (subject: Omit<Subject, 'id'>) => void;
   assignSubjectTeacher: (subjectId: string, teacherId: string, weeklyHours?: number) => void;
+  saveTeacherWorkload: (
+    teacherId: string,
+    assignments: Array<{ subjectId: string; weeklyHours: number }>,
+    newSubject?: Omit<Subject, 'id' | 'teacherId' | 'teacherName'>
+  ) => { updatedCount: number; createdSubjectId?: string };
+  removeSubjectAssignment: (subjectId: string) => void;
   addTeacher: (teacher: Omit<TeacherProfile, 'id'>) => void;
+  updateTeacher: (teacher: TeacherProfile) => void;
+  bulkUpsertTeachers: (
+    rows: Array<Omit<TeacherProfile, 'id'>>
+  ) => Promise<{ createdCount: number; updatedCount: number }>;
   addStudent: (student: Omit<Student, 'id'>) => void;
   updateStudent: (student: Student) => void;
   regenerateCourseSchedule: (courseId: string) => {
@@ -246,6 +261,12 @@ interface SchoolContextValue {
     studentId: string,
     activityId: string,
     score: number | null,
+    observation?: string
+  ) => void;
+  upsertGradeImprovement: (
+    studentId: string,
+    activityId: string,
+    improvement: GradeImprovementRecord,
     observation?: string
   ) => void;
   toggleStudentSubmission: (studentId: string, activityId: string) => void;
@@ -294,6 +315,117 @@ const SchoolContext = createContext<SchoolContextValue | null>(null);
 const BELL_MIGRATION_FLAG = 'khipuescolar_bell_40m_v1';
 const LOEI_ITEMS_MIGRATION_FLAG = 'khipuescolar_loei_items_v2';
 
+const LEGACY_SCHOOL_NAME = 'Unidad Educativa Andina del Saber';
+const DEFAULT_SCHOOL_NAME = 'Unidad Educativa Andes College';
+
+function mergeMandatoryTeachers(teachers: TeacherProfile[]): {
+  teachers: TeacherProfile[];
+  changed: boolean;
+} {
+  let changed = false;
+  const next = teachers.map((t) => {
+    const cleanCedula = (t.cedula ?? '').trim();
+    const expectedPass = (t.password || cleanCedula).trim();
+    if (t.cedula !== cleanCedula || t.password !== expectedPass) {
+      changed = true;
+      return { ...t, cedula: cleanCedula, password: expectedPass };
+    }
+    return t;
+  });
+
+  for (const seedTeacher of INITIAL_SCHOOL_STATE.teachers) {
+    const existsByCedula = next.some((t) => t.cedula.trim() === seedTeacher.cedula.trim());
+    if (!existsByCedula) {
+      next.push({
+        ...seedTeacher,
+        password: seedTeacher.password || seedTeacher.cedula,
+      });
+      changed = true;
+    }
+  }
+
+  return { teachers: next, changed };
+}
+
+function serializeMieeConfig(miee: MieeConfig): Record<string, unknown> {
+  const safeLog = Array.isArray(miee.changeLog)
+    ? miee.changeLog.slice(0, 15).map((entry) => ({
+        at: cleanStr(entry.at, 40),
+        actor: cleanStr(entry.actor, 120),
+        role: entry.role,
+        action: cleanStr(entry.action, 80),
+        summary: cleanStr(entry.summary, 300),
+      }))
+    : [];
+
+  return {
+    documentTitle: cleanStr(miee.documentTitle, 200),
+    actaNumber: cleanStr(miee.actaNumber, 80),
+    approvalDate: cleanStr(miee.approvalDate, 20),
+    validityPeriod: cleanStr(miee.validityPeriod, 40),
+    version: cleanStr(miee.version, 40),
+    effectiveDate: cleanStr(miee.effectiveDate, 20),
+    levelsSummary: cleanStr(miee.levelsSummary, 200),
+    status: miee.status === 'aprobado' ? 'aprobado' : 'borrador',
+    ...(miee.approvedBy ? { approvedBy: cleanStr(miee.approvedBy, 120) } : {}),
+    ...(miee.approvedAt ? { approvedAt: cleanStr(miee.approvedAt, 40) } : {}),
+    ...(miee.updatedBy ? { updatedBy: cleanStr(miee.updatedBy, 120) } : {}),
+    ...(miee.updatedAt ? { updatedAt: cleanStr(miee.updatedAt, 40) } : {}),
+    projectIncludedInSummative: Boolean(miee.projectIncludedInSummative),
+    formativeMaxPerTrimester: Math.max(0, Math.min(20, Number(miee.formativeMaxPerTrimester) || 0)),
+    formativeMaxPerYear: Math.max(0, Math.min(60, Number(miee.formativeMaxPerYear) || 0)),
+    formativeEvidenceCountMid: Math.max(1, Math.min(10, Number(miee.formativeEvidenceCountMid) || 2)),
+    formativeEvidenceCountLow: Math.max(1, Math.min(10, Number(miee.formativeEvidenceCountLow) || 3)),
+    summativeDirectMin: Number(miee.summativeDirectMin) || 7.01,
+    summativeDirectMax: Number(miee.summativeDirectMax) || 8.99,
+    summativeDirectCap: Math.max(0, Math.min(10, Number(miee.summativeDirectCap) || 9.0)),
+    summativeDirectMaxPerSubject: Math.max(0, Math.min(10, Number(miee.summativeDirectMaxPerSubject) || 1)),
+    summativeDirectMaxOverall: Math.max(0, Math.min(30, Number(miee.summativeDirectMaxOverall) || 3)),
+    summativeDirectRequestBusinessDays: Math.max(1, Math.min(30, Number(miee.summativeDirectRequestBusinessDays) || 2)),
+    summativeReinfMin: Number(miee.summativeReinfMin) || 0.01,
+    summativeReinfMax: Number(miee.summativeReinfMax) || 6.99,
+    summativeReinfCap: Math.max(0, Math.min(10, Number(miee.summativeReinfCap) || 7.0)),
+    summativeReinfFormula:
+      miee.summativeReinfFormula === 'promedio_3_miee_644'
+        ? 'promedio_3_miee_644'
+        : 'promedio_2',
+    summativeReinfMaxPerSubject: Math.max(0, Math.min(10, Number(miee.summativeReinfMaxPerSubject) || 2)),
+    summativeReinfMaxOverall: Math.max(0, Math.min(30, Number(miee.summativeReinfMaxOverall) || 6)),
+    summativeReinfRequestBusinessDays: Math.max(1, Math.min(30, Number(miee.summativeReinfRequestBusinessDays) || 2)),
+    summativeReinfApplyDays: Math.max(1, Math.min(30, Number(miee.summativeReinfApplyDays) || 5)),
+    preserveOriginalIfLower: Boolean(miee.preserveOriginalIfLower),
+    excludeSupletorio: Boolean(miee.excludeSupletorio),
+    exactSevenAction: 'revision_institucional',
+    alertMissingConsecutive: Math.max(1, Math.min(20, Number(miee.alertMissingConsecutive) || 2)),
+    alertMissingAccumulated: Math.max(1, Math.min(30, Number(miee.alertMissingAccumulated) || 3)),
+    alertQualitativeRange: cleanStr(miee.alertQualitativeRange, 40, 'E- a C+'),
+    changeLog: safeLog,
+  };
+}
+
+function serializeImprovement(imp: GradeImprovementRecord): Record<string, unknown> {
+  return {
+    originalScore: Math.max(0, Math.min(10, Number(imp.originalScore) || 0)),
+    procedure: imp.procedure,
+    additionalScore:
+      imp.additionalScore === null || imp.additionalScore === undefined
+        ? null
+        : Math.max(0, Math.min(10, Number(imp.additionalScore))),
+    finalScore: Math.max(0, Math.min(10, Number(imp.finalScore) || 0)),
+    status: imp.status,
+    ...(imp.requestDate ? { requestDate: cleanStr(imp.requestDate, 20) } : {}),
+    ...(imp.requestedBy ? { requestedBy: cleanStr(imp.requestedBy, 120) } : {}),
+    ...(imp.approvedBy ? { approvedBy: cleanStr(imp.approvedBy, 120) } : {}),
+    ...(imp.reinforcementEvidence
+      ? { reinforcementEvidence: cleanStr(imp.reinforcementEvidence, 300) }
+      : {}),
+    formulaApplied: cleanStr(imp.formulaApplied, 220),
+    ruleVersion: cleanStr(imp.ruleVersion, 40),
+    ...(imp.updatedBy ? { updatedBy: cleanStr(imp.updatedBy, 120) } : {}),
+    updatedAt: cleanStr(imp.updatedAt, 40),
+  };
+}
+
 function loadInitialState(): SchoolState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -307,10 +439,29 @@ function loadInitialState(): SchoolState {
       ) {
         let changed = false;
 
+        // Migrate legacy institution name to Unidad Educativa Andes College
+        if (!parsed.institutionName || parsed.institutionName === LEGACY_SCHOOL_NAME) {
+          parsed = { ...parsed, institutionName: DEFAULT_SCHOOL_NAME };
+          changed = true;
+        }
+
+        // Ensure mandatory seed staff (including secretary 0604834788) and passwords exist
+        const teacherMerge = mergeMandatoryTeachers(parsed.teachers);
+        if (teacherMerge.changed) {
+          parsed = { ...parsed, teachers: teacherMerge.teachers };
+          changed = true;
+        }
+
         // Ensure teacher avatar is updated to uploaded profile image
         const mainTeacher = parsed.teachers.find((t) => t.id === 'tch-main');
         if (mainTeacher && mainTeacher.avatarUrl !== '/assets/aistudio/image_561dcec4.png') {
           mainTeacher.avatarUrl = '/assets/aistudio/image_561dcec4.png';
+          changed = true;
+        }
+
+        // Ensure default Andes College MIEE config exists
+        if (!parsed.mieeConfig) {
+          parsed = { ...parsed, mieeConfig: DEFAULT_ANDES_MIEE_CONFIG };
           changed = true;
         }
 
@@ -505,6 +656,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 weights: safeWeights,
               },
               periods: snapshotState.periods.slice(0, 6),
+              mieeConfig: serializeMieeConfig(
+                snapshotState.mieeConfig ?? DEFAULT_ANDES_MIEE_CONFIG
+              ),
               ownerId: uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -545,9 +699,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const data = docSnap.data();
             setState((prev) => {
               const rawEvalModel = data.evaluationModel ?? prev.evaluationModel;
+              const rawInstName = (data.institutionName as string | undefined) ?? prev.institutionName;
+              const normalizedInstName =
+                !rawInstName || rawInstName === LEGACY_SCHOOL_NAME
+                  ? DEFAULT_SCHOOL_NAME
+                  : rawInstName;
               const next: SchoolState = {
                 ...prev,
-                institutionName: data.institutionName ?? prev.institutionName,
+                institutionName: normalizedInstName,
                 academicYear: data.academicYear ?? prev.academicYear,
                 activePeriodId: data.activePeriodId ?? prev.activePeriodId,
                 evaluationModel: {
@@ -555,6 +714,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   mieeReinforcementMode:
                     rawEvalModel?.mieeReinforcementMode ?? 'insumo_adicional',
                 },
+                mieeConfig:
+                  (data.mieeConfig as MieeConfig | undefined) ??
+                  prev.mieeConfig ??
+                  DEFAULT_ANDES_MIEE_CONFIG,
                 periods: Array.isArray(data.periods) ? data.periods : prev.periods,
               };
               persistLocalAndBroadcast(next);
@@ -598,22 +761,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       unsubs.push(unsub);
     };
 
-    subscribeSubcollection<Course>('courses', 50, (items) => {
+    subscribeSubcollection<Course>('courses', 80, (items) => {
       const sorted = [...items].sort((a, b) => a.order - b.order);
       setState((prev) => ({ ...prev, courses: sorted }));
     });
 
-    subscribeSubcollection<Subject>('subjects', 150, (items) => {
+    subscribeSubcollection<Subject>('subjects', 250, (items) => {
       setState((prev) => ({ ...prev, subjects: items }));
     });
 
-    subscribeSubcollection<TeacherProfile>('teachers', 50, (items) => {
+    subscribeSubcollection<TeacherProfile>('teachers', 150, (items) => {
       setState((prev) => {
-        // Reattach local test password for cedula verification if omitted from cloud doc
-        const merged = items.map((t) => ({
+        // Reattach local password defaulting to cedula if omitted from cloud doc,
+        // and keep mandatory seed staff (e.g. secretary 0604834788) available locally until synced.
+        const cloudWithPasswords = items.map((t) => ({
           ...t,
-          password: t.password || t.cedula,
+          cedula: (t.cedula ?? '').trim(),
+          password: (t.password || t.cedula || '').trim(),
         }));
+        const { teachers: merged } = mergeMandatoryTeachers(cloudWithPasswords);
         return { ...prev, teachers: merged };
       });
     });
@@ -670,6 +836,58 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [authReady, firebaseUser, persistLocalAndBroadcast]);
 
+  // One-time safe cloud backfill (outside onSnapshot) for secretary account & Andes College name migration
+  const migrationRanRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authReady || !firebaseUser?.emailVerified || !cloudHasData) return;
+    const uid = firebaseUser.uid;
+    if (migrationRanRef.current === uid) return;
+    migrationRanRef.current = uid;
+
+    (async () => {
+      try {
+        const rootRef = doc(db, 'schools', uid);
+        const rootSnap = await getDoc(rootRef);
+        if (rootSnap.exists()) {
+          const rootData = rootSnap.data();
+          const patch: Record<string, unknown> = {};
+          if (!rootData.institutionName || rootData.institutionName === LEGACY_SCHOOL_NAME) {
+            patch.institutionName = DEFAULT_SCHOOL_NAME;
+          }
+          if (!rootData.mieeConfig) {
+            patch.mieeConfig = serializeMieeConfig(DEFAULT_ANDES_MIEE_CONFIG);
+          }
+          if (Object.keys(patch).length > 0) {
+            await updateDoc(rootRef, {
+              ...patch,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        const secSeed = INITIAL_SCHOOL_STATE.teachers.find((t) => t.id === 'tch-sec');
+        if (secSeed) {
+          const secRef = doc(db, 'schools', uid, 'teachers', secSeed.id);
+          const secSnap = await getDoc(secRef);
+          if (!secSnap.exists()) {
+            await setDoc(secRef, {
+              cedula: cleanStr(secSeed.cedula, 10),
+              fullName: cleanStr(secSeed.fullName, 120),
+              title: cleanStr(secSeed.title, 120),
+              specialty: cleanStr(secSeed.specialty, 160),
+              roles: secSeed.roles,
+              ownerId: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `schools/${uid}`);
+      }
+    })();
+  }, [authReady, firebaseUser, cloudHasData]);
+
   // Cross-tab BroadcastChannel sync for instant local updates too
   useEffect(() => {
     let channel: BroadcastChannel | null = null;
@@ -723,6 +941,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             title: cleanStr(t.title, 120),
             specialty: cleanStr(t.specialty, 160),
             roles: t.roles,
+            ...(t.tutorCourseId ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) } : {}),
             ...(t.avatarUrl ? { avatarUrl: cleanStr(t.avatarUrl, 300) } : {}),
             ownerId: uid,
             createdAt: serverTimestamp(),
@@ -820,6 +1039,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...(g.submittedByStudent !== undefined
               ? { submittedByStudent: g.submittedByStudent }
               : {}),
+            ...(g.improvement ? { improvement: serializeImprovement(g.improvement) } : {}),
             ownerId: uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -996,6 +1216,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [commitLocal, firebaseUser, ensureSchoolRootDoc]
   );
 
+  const updateMieeConfig = useCallback(
+    (miee: MieeConfig) => {
+      const sanitized = serializeMieeConfig(miee) as unknown as MieeConfig;
+      commitLocal((prev) => {
+        if (firebaseUser?.emailVerified) {
+          const uid = firebaseUser.uid;
+          ensureSchoolRootDoc(uid, prev).then(() =>
+            updateDoc(doc(db, 'schools', uid), {
+              mieeConfig: serializeMieeConfig(sanitized),
+              updatedAt: serverTimestamp(),
+            }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`))
+          );
+        }
+        return { ...prev, mieeConfig: sanitized };
+      });
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc]
+  );
+
   const applyLawPreset = useCallback(
     (presetId: LawPresetId) => {
       const currentMode =
@@ -1056,20 +1295,42 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const teacher = prev.teachers.find((t) => t.id === teacherId);
         const targetSub = prev.subjects.find((s) => s.id === subjectId);
         if (!teacher || !targetSub) return prev;
-        const nextHours = weeklyHours ?? targetSub.weeklyHours;
+        const safeHours = Math.max(1, Math.min(20, Math.round(weeklyHours ?? targetSub.weeklyHours)));
 
-        if (cloudHasData) {
+        writeCloudDoc(
+          'subjects',
+          subjectId,
+          {
+            courseId: targetSub.courseId,
+            name: cleanStr(targetSub.name, 100),
+            shortCode: cleanStr(targetSub.shortCode, 10),
+            teacherId: teacher.id,
+            teacherName: cleanStr(teacher.fullName, 120),
+            weeklyHours: safeHours,
+            accentColor: cleanStr(targetSub.accentColor, 24, '#1d4ed8'),
+            illustrationType: targetSub.illustrationType,
+          },
+          true
+        );
+
+        const nextSchedule = prev.schedule.map((slot) => {
+          if (slot.subjectId !== subjectId) return slot;
+          const updatedSlot = { ...slot, teacherName: teacher.fullName };
           writeCloudDoc(
-            'subjects',
-            subjectId,
+            'scheduleSlots',
+            slot.id,
             {
-              teacherId: teacher.id,
+              courseId: updatedSlot.courseId,
+              day: updatedSlot.day,
+              blockIndex: updatedSlot.blockIndex,
+              subjectId: updatedSlot.subjectId,
               teacherName: cleanStr(teacher.fullName, 120),
-              weeklyHours: nextHours,
+              room: cleanStr(updatedSlot.room, 80),
             },
-            false
+            true
           );
-        }
+          return updatedSlot;
+        });
 
         return {
           ...prev,
@@ -1079,37 +1340,568 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...sub,
                   teacherId: teacher.id,
                   teacherName: teacher.fullName,
-                  weeklyHours: nextHours,
+                  weeklyHours: safeHours,
                 }
               : sub
           ),
-          schedule: prev.schedule.map((slot) =>
-            slot.subjectId === subjectId
-              ? { ...slot, teacherName: teacher.fullName }
-              : slot
-          ),
+          schedule: nextSchedule,
         };
       });
     },
-    [commitLocal, writeCloudDoc, cloudHasData]
+    [commitLocal, writeCloudDoc]
+  );
+
+  const saveTeacherWorkload = useCallback(
+    (
+      teacherId: string,
+      assignments: Array<{ subjectId: string; weeklyHours: number }>,
+      newSubject?: Omit<Subject, 'id' | 'teacherId' | 'teacherName'>
+    ) => {
+      let updatedCount = 0;
+      let createdSubjectId: string | undefined;
+
+      commitLocal((prev) => {
+        const teacher = prev.teachers.find((t) => t.id === teacherId);
+        if (!teacher) return prev;
+
+        const updatesMap = new Map(
+          assignments.map((a) => [a.subjectId, Math.max(1, Math.min(20, Math.round(a.weeklyHours)))])
+        );
+
+        const affectedSubjectIds = new Set<string>();
+        const nextSubjects = prev.subjects.map((sub) => {
+          if (!updatesMap.has(sub.id)) return sub;
+          const nextHours = updatesMap.get(sub.id) ?? sub.weeklyHours;
+          const changed = sub.teacherId !== teacher.id || sub.weeklyHours !== nextHours || sub.teacherName !== teacher.fullName;
+          if (!changed) return sub;
+
+          updatedCount += 1;
+          affectedSubjectIds.add(sub.id);
+          writeCloudDoc(
+            'subjects',
+            sub.id,
+            {
+              courseId: sub.courseId,
+              name: cleanStr(sub.name, 100),
+              shortCode: cleanStr(sub.shortCode, 10),
+              teacherId: teacher.id,
+              teacherName: cleanStr(teacher.fullName, 120),
+              weeklyHours: nextHours,
+              accentColor: cleanStr(sub.accentColor, 24, '#1d4ed8'),
+              illustrationType: sub.illustrationType,
+            },
+            true
+          );
+          return {
+            ...sub,
+            teacherId: teacher.id,
+            teacherName: teacher.fullName,
+            weeklyHours: nextHours,
+          };
+        });
+
+        if (newSubject && newSubject.name.trim()) {
+          const newId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          createdSubjectId = newId;
+          const created: Subject = {
+            ...newSubject,
+            id: newId,
+            teacherId: teacher.id,
+            teacherName: teacher.fullName,
+            weeklyHours: Math.max(1, Math.min(20, Math.round(newSubject.weeklyHours || 2))),
+          };
+          nextSubjects.push(created);
+          updatedCount += 1;
+          writeCloudDoc(
+            'subjects',
+            newId,
+            {
+              courseId: created.courseId,
+              name: cleanStr(created.name, 100),
+              shortCode: cleanStr(created.shortCode, 10),
+              teacherId: created.teacherId,
+              teacherName: cleanStr(created.teacherName, 120),
+              weeklyHours: created.weeklyHours,
+              accentColor: cleanStr(created.accentColor, 24, '#1d4ed8'),
+              illustrationType: created.illustrationType,
+            },
+            true
+          );
+        }
+
+        const nextSchedule = prev.schedule.map((slot) => {
+          if (!affectedSubjectIds.has(slot.subjectId)) return slot;
+          const updatedSlot = { ...slot, teacherName: teacher.fullName };
+          writeCloudDoc(
+            'scheduleSlots',
+            slot.id,
+            {
+              courseId: updatedSlot.courseId,
+              day: updatedSlot.day,
+              blockIndex: updatedSlot.blockIndex,
+              subjectId: updatedSlot.subjectId,
+              teacherName: cleanStr(teacher.fullName, 120),
+              room: cleanStr(updatedSlot.room, 80),
+            },
+            true
+          );
+          return updatedSlot;
+        });
+
+        return {
+          ...prev,
+          subjects: nextSubjects,
+          schedule: nextSchedule,
+        };
+      });
+
+      return { updatedCount, createdSubjectId };
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const removeSubjectAssignment = useCallback(
+    (subjectId: string) => {
+      let removedSlots: ScheduleSlot[] = [];
+      commitLocal((prev) => {
+        removedSlots = prev.schedule.filter((slot) => slot.subjectId === subjectId);
+        return {
+          ...prev,
+          subjects: prev.subjects.filter((s) => s.id !== subjectId),
+          schedule: prev.schedule.filter((slot) => slot.subjectId !== subjectId),
+        };
+      });
+
+      if (firebaseUser?.emailVerified) {
+        const uid = firebaseUser.uid;
+        deleteDoc(doc(db, 'schools', uid, 'subjects', normalizeSlotIdPart(subjectId))).catch((err) =>
+          handleFirestoreError(err, OperationType.DELETE, `schools/${uid}/subjects/${subjectId}`)
+        );
+        for (const slot of removedSlots) {
+          deleteDoc(doc(db, 'schools', uid, 'scheduleSlots', normalizeSlotIdPart(slot.id))).catch(
+            (err) =>
+              handleFirestoreError(
+                err,
+                OperationType.DELETE,
+                `schools/${uid}/scheduleSlots/${slot.id}`
+              )
+          );
+        }
+      }
+    },
+    [commitLocal, firebaseUser]
   );
 
   const addTeacher = useCallback(
     (teacher: Omit<TeacherProfile, 'id'>) => {
       const id = `tch-${Date.now()}`;
       commitLocal((prev) => {
-        const newT: TeacherProfile = { ...teacher, id };
+        const validTutorCourseId =
+          teacher.roles.includes('tutor') &&
+          teacher.tutorCourseId &&
+          prev.courses.some((c) => c.id === teacher.tutorCourseId)
+            ? teacher.tutorCourseId
+            : undefined;
+        const newT: TeacherProfile = {
+          ...teacher,
+          id,
+          password: teacher.password || teacher.cedula,
+          tutorCourseId: validTutorCourseId,
+        };
+
         writeCloudDoc('teachers', id, {
           cedula: cleanStr(newT.cedula, 10),
           fullName: cleanStr(newT.fullName, 120),
           title: cleanStr(newT.title, 120),
           specialty: cleanStr(newT.specialty, 160),
           roles: newT.roles,
+          ...(validTutorCourseId ? { tutorCourseId: normalizeSlotIdPart(validTutorCourseId) } : {}),
         });
-        return { ...prev, teachers: [...prev.teachers, newT] };
+
+        const nextCourses = validTutorCourseId
+          ? prev.courses.map((c) => {
+              if (c.id !== validTutorCourseId) return c;
+              const updatedCourse = { ...c, tutorName: newT.fullName };
+              writeCloudDoc(
+                'courses',
+                c.id,
+                {
+                  order: updatedCourse.order,
+                  name: cleanStr(updatedCourse.name, 80),
+                  shortName: cleanStr(updatedCourse.shortName, 40),
+                  level: cleanStr(updatedCourse.level, 80),
+                  stage: updatedCourse.stage,
+                  parallel: cleanStr(updatedCourse.parallel, 10),
+                  tutorName: cleanStr(updatedCourse.tutorName, 120),
+                  classroom: cleanStr(updatedCourse.classroom, 80),
+                },
+                true
+              );
+              return updatedCourse;
+            })
+          : prev.courses;
+
+        return {
+          ...prev,
+          teachers: [...prev.teachers, newT],
+          courses: nextCourses,
+        };
       });
     },
     [commitLocal, writeCloudDoc]
+  );
+
+  const updateTeacher = useCallback(
+    (teacher: TeacherProfile) => {
+      commitLocal((prev) => {
+        const existing = prev.teachers.find((t) => t.id === teacher.id);
+        if (!existing) return prev;
+
+        const validTutorCourseId =
+          teacher.roles.includes('tutor') &&
+          teacher.tutorCourseId &&
+          prev.courses.some((c) => c.id === teacher.tutorCourseId)
+            ? teacher.tutorCourseId
+            : undefined;
+
+        const normalized: TeacherProfile = {
+          ...existing,
+          ...teacher,
+          password: teacher.password || existing.password || existing.cedula,
+          tutorCourseId: validTutorCourseId,
+        };
+
+        const nameChanged = existing.fullName !== normalized.fullName;
+
+        if (firebaseUser?.emailVerified) {
+          const uid = firebaseUser.uid;
+          const tRef = doc(db, 'schools', uid, 'teachers', normalizeSlotIdPart(normalized.id));
+          ensureSchoolRootDoc(uid, prev)
+            .then(async () => {
+              const snap = await getDoc(tRef);
+              if (snap.exists()) {
+                await updateDoc(tRef, {
+                  fullName: cleanStr(normalized.fullName, 120),
+                  title: cleanStr(normalized.title, 120),
+                  specialty: cleanStr(normalized.specialty, 160),
+                  roles: normalized.roles,
+                  tutorCourseId: validTutorCourseId
+                    ? normalizeSlotIdPart(validTutorCourseId)
+                    : deleteField(),
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                await setDoc(tRef, {
+                  cedula: cleanStr(normalized.cedula, 10),
+                  fullName: cleanStr(normalized.fullName, 120),
+                  title: cleanStr(normalized.title, 120),
+                  specialty: cleanStr(normalized.specialty, 160),
+                  roles: normalized.roles,
+                  ...(validTutorCourseId
+                    ? { tutorCourseId: normalizeSlotIdPart(validTutorCourseId) }
+                    : {}),
+                  ...(normalized.avatarUrl ? { avatarUrl: cleanStr(normalized.avatarUrl, 300) } : {}),
+                  ownerId: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            })
+            .catch((err) =>
+              handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/teachers/${normalized.id}`)
+            );
+        }
+
+        const affectedSubIds = new Set<string>();
+        const nextSubjects = nameChanged
+          ? prev.subjects.map((sub) => {
+              if (sub.teacherId !== normalized.id) return sub;
+              affectedSubIds.add(sub.id);
+              writeCloudDoc(
+                'subjects',
+                sub.id,
+                {
+                  courseId: sub.courseId,
+                  name: cleanStr(sub.name, 100),
+                  shortCode: cleanStr(sub.shortCode, 10),
+                  teacherId: sub.teacherId,
+                  teacherName: cleanStr(normalized.fullName, 120),
+                  weeklyHours: sub.weeklyHours,
+                  accentColor: cleanStr(sub.accentColor, 24, '#1d4ed8'),
+                  illustrationType: sub.illustrationType,
+                },
+                true
+              );
+              return { ...sub, teacherName: normalized.fullName };
+            })
+          : prev.subjects;
+
+        const nextSchedule =
+          nameChanged && affectedSubIds.size > 0
+            ? prev.schedule.map((slot) => {
+                if (!affectedSubIds.has(slot.subjectId)) return slot;
+                writeCloudDoc(
+                  'scheduleSlots',
+                  slot.id,
+                  {
+                    courseId: slot.courseId,
+                    day: slot.day,
+                    blockIndex: slot.blockIndex,
+                    subjectId: slot.subjectId,
+                    teacherName: cleanStr(normalized.fullName, 120),
+                    room: cleanStr(slot.room, 80),
+                  },
+                  true
+                );
+                return { ...slot, teacherName: normalized.fullName };
+              })
+            : prev.schedule;
+
+        const nextCourses = validTutorCourseId
+          ? prev.courses.map((c) => {
+              if (c.id !== validTutorCourseId) return c;
+              const updatedCourse = { ...c, tutorName: normalized.fullName };
+              writeCloudDoc(
+                'courses',
+                c.id,
+                {
+                  order: updatedCourse.order,
+                  name: cleanStr(updatedCourse.name, 80),
+                  shortName: cleanStr(updatedCourse.shortName, 40),
+                  level: cleanStr(updatedCourse.level, 80),
+                  stage: updatedCourse.stage,
+                  parallel: cleanStr(updatedCourse.parallel, 10),
+                  tutorName: cleanStr(updatedCourse.tutorName, 120),
+                  classroom: cleanStr(updatedCourse.classroom, 80),
+                },
+                true
+              );
+              return updatedCourse;
+            })
+          : prev.courses;
+
+        return {
+          ...prev,
+          teachers: prev.teachers.map((t) => (t.id === normalized.id ? normalized : t)),
+          subjects: nextSubjects,
+          schedule: nextSchedule,
+          courses: nextCourses,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc, firebaseUser, ensureSchoolRootDoc]
+  );
+
+  const bulkUpsertTeachers = useCallback(
+    async (
+      rows: Array<Omit<TeacherProfile, 'id'>>
+    ): Promise<{ createdCount: number; updatedCount: number }> => {
+      if (rows.length === 0) return { createdCount: 0, updatedCount: 0 };
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      const upsertedTeachers: TeacherProfile[] = [];
+      const updatedCourses: Course[] = [];
+      const renamedTeacherNames = new Map<string, string>();
+
+      commitLocal((prev) => {
+        const nextTeachers = [...prev.teachers];
+        const nextCourses = [...prev.courses];
+
+        rows.forEach((row, idx) => {
+          const cedulaClean = cleanStr(row.cedula, 10);
+          const validTutorCourseId =
+            row.roles.includes('tutor') &&
+            row.tutorCourseId &&
+            nextCourses.some((c) => c.id === row.tutorCourseId)
+              ? row.tutorCourseId
+              : undefined;
+
+          const existingIdx = nextTeachers.findIndex((t) => t.cedula === cedulaClean);
+          if (existingIdx >= 0) {
+            const existing = nextTeachers[existingIdx];
+            const merged: TeacherProfile = {
+              ...existing,
+              fullName: row.fullName,
+              title: row.title,
+              specialty: row.specialty,
+              roles: row.roles,
+              password: row.password || existing.password || cedulaClean,
+              tutorCourseId: validTutorCourseId,
+            };
+            if (existing.fullName !== merged.fullName) {
+              renamedTeacherNames.set(merged.id, merged.fullName);
+            }
+            nextTeachers[existingIdx] = merged;
+            upsertedTeachers.push(merged);
+            updatedCount += 1;
+          } else {
+            const created: TeacherProfile = {
+              id: `tch-${cedulaClean}-${idx}`,
+              cedula: cedulaClean,
+              password: row.password || cedulaClean,
+              fullName: row.fullName,
+              title: row.title,
+              specialty: row.specialty,
+              roles: row.roles,
+              tutorCourseId: validTutorCourseId,
+            };
+            nextTeachers.push(created);
+            upsertedTeachers.push(created);
+            createdCount += 1;
+          }
+
+          if (validTutorCourseId) {
+            const cIdx = nextCourses.findIndex((c) => c.id === validTutorCourseId);
+            if (cIdx >= 0) {
+              nextCourses[cIdx] = { ...nextCourses[cIdx], tutorName: row.fullName };
+              if (!updatedCourses.some((uc) => uc.id === nextCourses[cIdx].id)) {
+                updatedCourses.push(nextCourses[cIdx]);
+              }
+            }
+          }
+        });
+
+        const affectedSubjectIds = new Set<string>();
+        const nextSubjects =
+          renamedTeacherNames.size > 0
+            ? prev.subjects.map((sub) => {
+                const newName = renamedTeacherNames.get(sub.teacherId);
+                if (!newName) return sub;
+                affectedSubjectIds.add(sub.id);
+                return { ...sub, teacherName: newName };
+              })
+            : prev.subjects;
+
+        const nextSchedule =
+          affectedSubjectIds.size > 0
+            ? prev.schedule.map((slot) => {
+                if (!affectedSubjectIds.has(slot.subjectId)) return slot;
+                const matchedSub = nextSubjects.find((s) => s.id === slot.subjectId);
+                return matchedSub ? { ...slot, teacherName: matchedSub.teacherName } : slot;
+              })
+            : prev.schedule;
+
+        return {
+          ...prev,
+          teachers: nextTeachers,
+          courses: nextCourses,
+          subjects: nextSubjects,
+          schedule: nextSchedule,
+        };
+      });
+
+      if (firebaseUser?.emailVerified && upsertedTeachers.length > 0) {
+        const uid = firebaseUser.uid;
+        try {
+          await ensureSchoolRootDoc(uid, stateRef.current);
+          const existingSnap = await getDocs(
+            query(
+              collection(db, 'schools', uid, 'teachers'),
+              where('ownerId', '==', uid),
+              limit(200)
+            )
+          );
+          const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+          type BatchOp = {
+            kind: 'set' | 'update';
+            ref: ReturnType<typeof doc>;
+            data: Record<string, unknown>;
+          };
+          const ops: BatchOp[] = [];
+
+          for (const t of upsertedTeachers) {
+            const docId = normalizeSlotIdPart(t.id);
+            const tRef = doc(db, 'schools', uid, 'teachers', docId);
+            if (existingIds.has(docId)) {
+              ops.push({
+                kind: 'update',
+                ref: tRef,
+                data: {
+                  fullName: cleanStr(t.fullName, 120),
+                  title: cleanStr(t.title, 120),
+                  specialty: cleanStr(t.specialty, 160),
+                  roles: t.roles,
+                  tutorCourseId: t.tutorCourseId
+                    ? normalizeSlotIdPart(t.tutorCourseId)
+                    : deleteField(),
+                  updatedAt: serverTimestamp(),
+                },
+              });
+            } else {
+              ops.push({
+                kind: 'set',
+                ref: tRef,
+                data: {
+                  cedula: cleanStr(t.cedula, 10),
+                  fullName: cleanStr(t.fullName, 120),
+                  title: cleanStr(t.title, 120),
+                  specialty: cleanStr(t.specialty, 160),
+                  roles: t.roles,
+                  ...(t.tutorCourseId
+                    ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) }
+                    : {}),
+                  ownerId: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
+              });
+            }
+          }
+
+          for (const c of updatedCourses) {
+            const cRef = doc(db, 'schools', uid, 'courses', normalizeSlotIdPart(c.id));
+            const cSnap = await getDoc(cRef);
+            if (cSnap.exists()) {
+              ops.push({
+                kind: 'update',
+                ref: cRef,
+                data: {
+                  tutorName: cleanStr(c.tutorName, 120),
+                  updatedAt: serverTimestamp(),
+                },
+              });
+            } else {
+              ops.push({
+                kind: 'set',
+                ref: cRef,
+                data: {
+                  order: c.order,
+                  name: cleanStr(c.name, 80),
+                  shortName: cleanStr(c.shortName, 40),
+                  level: cleanStr(c.level, 80),
+                  stage: c.stage,
+                  parallel: cleanStr(c.parallel, 10),
+                  tutorName: cleanStr(c.tutorName, 120),
+                  classroom: cleanStr(c.classroom, 80),
+                  ownerId: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
+              });
+            }
+          }
+
+          for (let i = 0; i < ops.length; i += 350) {
+            const batch = writeBatch(db);
+            for (const op of ops.slice(i, i + 350)) {
+              if (op.kind === 'update') {
+                batch.update(op.ref, op.data);
+              } else {
+                batch.set(op.ref, op.data);
+              }
+            }
+            await batch.commit();
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/teachers`);
+        }
+      }
+
+      return { createdCount, updatedCount };
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc]
   );
 
   const addStudent = useCallback(
@@ -1400,6 +2192,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           score,
           observation: observation ?? prevEntry?.observation,
           submittedByStudent: prevEntry?.submittedByStudent,
+          ...(prevEntry?.improvement ? { improvement: prevEntry.improvement } : {}),
           updatedAt: now,
         };
 
@@ -1432,6 +2225,84 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             category: 'nota',
             title: `Nota registrada en ${subj?.name ?? 'Materia'}`,
             detail: `${act.title}: ${score.toFixed(2)} / ${act.maxScore}`,
+          });
+          events = pushed.events;
+          writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
+            targetStudentId: pushed.newEvent.targetStudentId,
+            courseId: pushed.newEvent.courseId,
+            category: pushed.newEvent.category,
+            title: cleanStr(pushed.newEvent.title, 160),
+            detail: cleanStr(pushed.newEvent.detail, 300),
+          });
+        }
+
+        return {
+          ...prev,
+          grades: updatedGrades,
+          realtimeEvents: events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const upsertGradeImprovement = useCallback(
+    (
+      studentId: string,
+      activityId: string,
+      improvement: GradeImprovementRecord,
+      observation?: string
+    ) => {
+      commitLocal((prev) => {
+        const now = new Date().toISOString().slice(0, 10);
+        const existingIdx = prev.grades.findIndex(
+          (g) => g.studentId === studentId && g.activityId === activityId
+        );
+        const updatedGrades = [...prev.grades];
+        const prevEntry = existingIdx >= 0 ? updatedGrades[existingIdx] : undefined;
+        const safeObs = cleanStr(
+          observation ??
+            `Mejora (${improvement.procedure}): Orig. ${improvement.originalScore.toFixed(2)} -> Final ${improvement.finalScore.toFixed(2)}`,
+          300
+        );
+        const nextEntry: GradeEntry = {
+          studentId,
+          activityId,
+          score: improvement.finalScore,
+          observation: safeObs,
+          submittedByStudent: prevEntry?.submittedByStudent,
+          improvement,
+          updatedAt: now,
+        };
+
+        if (existingIdx >= 0) {
+          updatedGrades[existingIdx] = nextEntry;
+        } else {
+          updatedGrades.push(nextEntry);
+        }
+
+        const gradeDocId = `${studentId}_${activityId}`;
+        writeCloudDoc('grades', gradeDocId, {
+          studentId,
+          activityId,
+          score: improvement.finalScore,
+          observation: safeObs,
+          improvement: serializeImprovement(improvement),
+          ...(nextEntry.submittedByStudent !== undefined
+            ? { submittedByStudent: nextEntry.submittedByStudent }
+            : {}),
+        });
+
+        const act = prev.activities.find((a) => a.id === activityId);
+        const subj = prev.subjects.find((s) => s.id === act?.subjectId);
+        let events = prev.realtimeEvents;
+        if (act) {
+          const pushed = pushEvent(prev, {
+            targetStudentId: studentId,
+            courseId: act.courseId,
+            category: 'nota',
+            title: `Mejora registrada en ${subj?.name ?? 'Materia'}`,
+            detail: `${act.title}: Orig. ${improvement.originalScore.toFixed(2)} -> Final ${improvement.finalScore.toFixed(2)} / ${act.maxScore}`,
           });
           events = pushed.events;
           writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
@@ -2247,11 +3118,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncInitialDataToFirestore,
         setActivePeriod,
         updateEvaluationModel,
+        updateMieeConfig,
         applyLawPreset,
         addCourse,
         addSubject,
         assignSubjectTeacher,
+        saveTeacherWorkload,
+        removeSubjectAssignment,
         addTeacher,
+        updateTeacher,
+        bulkUpsertTeachers,
         addStudent,
         updateStudent,
         regenerateCourseSchedule,
@@ -2260,6 +3136,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toggleActivityPublished,
         deleteActivity,
         upsertGrade,
+        upsertGradeImprovement,
         toggleStudentSubmission,
         markAttendance,
         markCourseAllPresent,

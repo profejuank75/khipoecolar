@@ -1,0 +1,248 @@
+﻿KHIPUESCOLAR — OBSERVACIONES DE MEJORA
+FASE DEMO | 23 de diciembre de 2026
+Institución piloto: Unidad Educativa Andes College
+Plataforma: https://khipoecolar.vercel.app/
+Enfoque: gestión académica, evaluación y acompañamiento pedagógico multiinstitucional.
+
+1. RESUMEN DEL VIDEO DE TIKTOK: NOTA ALERTA TEMPRANA
+--------------------------------------------------
+El video presenta una aplicación educativa que permite configurar diferentes mecanismos de recuperación y mejora de calificaciones, considerando las disposiciones de cada institución. Expone ejemplos de tres métodos:
+
+Método                               Nota inicial   Nueva evaluación   Resultado
+Conservar la nota más alta           5,00           8,00               8,00
+Promedio de ambas notas              5,00           8,00               6,50
+Recuperación con tope de 7            5,00           9,00               7,00
+Recuperación con tope de 9            7,50          10,00               9,00
+
+También propone recalcular los promedios automáticamente, conservar las notas originales como evidencias, generar informes PDF para los representantes y activar alertas tempranas cuando existan bajos resultados académicos.
+
+La idea principal que se recomienda incorporar en KhipuEscolar es la parametrización institucional de los procesos de evaluación. Los ejemplos del video son ilustrativos y no pueden aplicarse indistintamente a todos los procedimientos: deben respetarse las reglas ministeriales y el MIEE vigente.
+
+2. CONFIGURACIÓN INSTITUCIONAL DEL MIEE
+--------------------------------------
+KhipuEscolar se desarrollará inicialmente para Andes College, pero no deberá limitarse exclusivamente a su modelo educativo. Se propone un motor de reglas configurable por institución, sin modificar el código principal para cada nuevo establecimiento.
+
+En el panel administrativo deberá existir una sección denominada "Configuración del modelo de evaluación institucional", que permita gestionar:
+
+- Identificación de la institución, año lectivo, régimen, niveles, subniveles y oferta educativa.
+- Carga del Modelo Institucional de Evaluación Educativa (MIEE) aprobado.
+- Número de acta, fecha de aprobación, vigencia y documento de respaldo.
+- Períodos académicos autorizados.
+- Ponderaciones por nivel, subnivel y categoría de evaluación.
+- Escalas cuantitativas y cualitativas.
+- Mecanismos de mejora formativa.
+- Procedimientos de mejora sumativa directa y con refuerzo pedagógico.
+- Fórmulas, rangos, límites, plazos, número máximo de oportunidades y responsables, dentro de lo permitido por la normativa.
+- Criterios de activación y niveles de alertas tempranas.
+- Procedimientos de acompañamiento y refuerzo pedagógico.
+- Control de versiones y fecha de entrada en vigor.
+
+Para Andes College, el MIEE 2026–2030 consultado dispone que en Básica Media, Superior y BGU el promedio formativo representa el 70 % y el sumativo el 30 %. El proyecto interdisciplinario forma parte del 30 % sumativo; no es un 10 % independiente. Para otros niveles o asignaturas cualitativas deberán configurarse las reglas correspondientes.
+
+La configuración inicial debe corresponder a Andes College y podrá utilizarse como plantilla para otras instituciones, sin transferir datos de estudiantes ni asumir que sus MIEE son idénticos.
+
+3. MEJORA DEL REGISTRO DE CALIFICACIONES
+----------------------------------------
+Dentro del registro de notas del docente deberá existir la opción de gestionar la mejora y el refuerzo pedagógico de un aporte.
+
+Ejemplo ilustrativo: Robótica Educativa, 10.º EGB, segundo trimestre.
+Estudiante      Original   Evaluación adicional   Final      Estado
+Estudiante 1    5,00       9,00                  7,00       Mejorada
+Estudiante 2    7,50      10,00                  8,75       Mejorada
+Estudiante 3    5,00       8,00                  6,50       Requiere seguimiento
+Estudiante 4    6,20       Pendiente              6,20       Sin concluir
+
+El sistema deberá conservar:
+- Calificación original.
+- Asignatura, período, aporte, destreza o aprendizaje evaluado.
+- Tipo de evaluación y procedimiento de mejora.
+- Solicitud, fecha, responsable y estado de aprobación.
+- Evidencia de retroalimentación y refuerzo, cuando corresponda.
+- Calificación de evaluación adicional y resultado.
+- Fórmula aplicada y versión de la regla.
+- Fecha, usuario responsable e historial de modificaciones.
+- Comunicación al estudiante y representante.
+
+La mejora deberá actualizar el aporte correspondiente sin duplicarlo ni contabilizar la evaluación adicional como un aporte independiente. El promedio se recalculará automáticamente. La calificación original deberá conservarse en el historial, aunque el resultado válido se utilice para el promedio.
+
+4. DIFERENCIACIÓN DE LOS PROCESOS DE MEJORA
+--------------------------------------------
+El módulo debe distinguir tres procedimientos independientes.
+
+A) MEJORA DE EVALUACIONES FORMATIVAS
+- Los mecanismos, asignaturas, oportunidades, fechas, solicitudes y aprobaciones se parametrizarán conforme al MIEE y a las disposiciones nacionales aplicables.
+- No se habilitará la selección libre de fórmulas por parte del docente.
+- En el MIEE de Andes College consultado, se prevén hasta dos mejoras formativas por asignatura por trimestre y seis por asignatura durante el año, con excepciones justificadas autorizadas por Coordinación Académica.
+- El apartado 6.2.7 establece el promedio de dos evidencias cuando la nota inicial se encuentra entre 7,00 y 8,99, y el promedio de tres evidencias cuando se encuentra entre 0,01 y 6,99. Estas disposiciones deben revisarse junto con el régimen de refuerzo por alerta temprana del artículo 10 del nuevo acuerdo.
+- Los mecanismos de mejora formativa y el refuerzo derivado de alerta temprana no se deben tratar como si fueran siempre el mismo procedimiento.
+
+B) MEJORA DIRECTA DE EVALUACIONES SUMATIVAS
+- Aplica a calificaciones mayores a 7,00 e inferiores a 9,00.
+- Cálculo: (calificación inicial + evaluación adicional) / 2.
+- Resultado máximo: 9,00.
+- Máximo: una evaluación por asignatura durante el año lectivo y tres en el conjunto de asignaturas.
+- Solicitud escrita del representante al docente dentro de dos días hábiles después de recibir la calificación, conforme al Instructivo 2026.
+- Ejemplo: (7,50 + 10,00) / 2 = 8,75.
+
+C) MEJORA DE EVALUACIONES SUMATIVAS CON REFUERZO PEDAGÓGICO
+- Aplica a calificaciones de 0,01 a 6,99.
+- Requiere refuerzo pedagógico previo.
+- Cálculo: (calificación inicial + evaluación adicional) / 2.
+- Resultado máximo: 7,00.
+- Máximo: dos evaluaciones por asignatura y seis en el conjunto de asignaturas en el año lectivo.
+- Solicitud escrita del representante al docente dentro de dos días hábiles desde que recibe la calificación.
+- Aplicación de la evaluación adicional dentro de los cinco días posteriores a la recepción de la solicitud.
+- La evaluación supletoria no se incluye en este proceso.
+- Ejemplos: (5,00 + 8,00) / 2 = 6,50; (5,00 + 10,00) / 2 = 7,50, limitado a 7,00.
+
+Los rangos numéricos se aplican a los niveles que corresponda; no se deben inventar procedimientos para la nota exacta de 7,00 ni para otros casos fuera de los rangos establecidos. Estos casos se remitirán a revisión institucional cuando corresponda.
+
+El MIEE de Andes College consultado contempla en el apartado 6.4.4 un promedio de tres calificaciones para la mejora sumativa con refuerzo. El Acuerdo 2026-00082-A, artículo 13, y el Instructivo 2026 disponen un promedio de la calificación inicial y la evaluación adicional, con máximo de 7,00. Se recomienda revisar y actualizar esa disposición institucional antes de activar la regla en producción. La evidencia de refuerzo deberá conservarse aunque no constituya una tercera calificación en esa fórmula.
+
+El motor de reglas deberá bloquear configuraciones incompatibles con la normativa, avisar a las autoridades y permitir su corrección mediante el procedimiento de aprobación institucional. Se conservará la nota original si una mejora resulta inferior, conforme al MIEE y previa validación de la disposición aplicable a cada procedimiento.
+
+5. INCORPORACIÓN DE ALERTAS TEMPRANAS
+--------------------------------------
+Crear un módulo para monitorear permanentemente el rendimiento académico, sin esperar a la conclusión del trimestre.
+
+Para Andes College, aplicar los tres niveles previstos en los apartados 7.4 y 7.5 de su MIEE:
+
+Nivel 1 — Alerta preventiva:
+- Primera evidencia de dificultad.
+- Responsable principal: docente.
+- Acciones: retroalimentación, ajuste metodológico, práctica guiada y nueva evidencia.
+
+Nivel 2 — Intervención institucional:
+- Dificultades persistentes, falta de progreso, actividades no presentadas o inasistencia que afecte el aprendizaje.
+- Responsables: docente, tutor y Coordinación Académica.
+- Acciones: ficha de alerta, comunicación a la familia, plan de acompañamiento, refuerzo pedagógico y revisión en la siguiente fecha de corte.
+
+Nivel 3 — Apoyo especializado:
+- Ausencia de progreso después de intervención institucional o barreras que requieran valoración especializada.
+- Responsables: Rectorado, Coordinación Académica, DECE y familia.
+- Acciones: análisis interdisciplinario, derivación cuando corresponda, estrategias específicas, apoyos y seguimiento. El sistema no emitirá diagnósticos automáticos.
+
+Criterios de activación:
+- Resultados formativos entre 0,01 y 6,99 para Básica Media, Superior y BGU.
+- En Preparatoria y Elemental, rango cualitativo E- a C+ conforme al artículo 10 del Acuerdo 82-A.
+- Dos actividades consecutivas no presentadas.
+- Tres actividades acumuladas sin presentar durante el período.
+- Falta de evidencias en varias asignaturas, incumplimiento después de segunda oportunidad o repetición del patrón.
+- Disminución significativa del rendimiento o dificultades persistentes.
+- Falta de progreso después del refuerzo.
+- Inasistencia que afecte el aprendizaje.
+
+La alerta será preventiva, no una sanción ni una declaración de pérdida del año. Permitirá revisión por los responsables antes de decisiones de intervención o derivación. Se distinguirán actividades pendientes, justificadas y no presentadas.
+
+Panel de monitoreo institucional: número de estudiantes sin alertas, con alertas preventivas, en intervención institucional y en apoyo especializado; filtros por curso, período y asignatura; fechas y responsables; alertas pendientes, atendidas, en seguimiento y cerradas.
+
+6. SEGUIMIENTO INTEGRAL DEL REFUERZO PEDAGÓGICO
+------------------------------------------------
+El módulo deberá gestionar el proceso completo:
+1. Detectar dificultades mediante evidencias de evaluación.
+2. Generar la alerta cuando corresponda.
+3. Comunicar al representante.
+4. Planificar el refuerzo pedagógico.
+5. Registrar actividades, objetivos, fechas, apoyos y evidencias.
+6. Aplicar una nueva evaluación cuando el procedimiento lo contemple.
+7. Calcular la nota resultante conforme a la regla autorizada.
+8. Verificar el progreso y registrar la intervención.
+9. Cerrar la alerta o mantener el seguimiento y, si corresponde, gestionar apoyo especializado.
+
+Para la detección temprana, el artículo 10 contempla calificar y promediar el refuerzo con las calificaciones iniciales de los demás trabajos académicos, con un promedio ponderado de hasta 7,00 cuando se cumplan los objetivos de aprendizaje. Debe configurarse este procedimiento de forma diferenciada de la mejora sumativa.
+
+7. INTEGRACIÓN CON EL PORTAL FAMILIAR
+--------------------------------------
+El representante podrá:
+- Consultar las notas de su representado, originales y mejoradas.
+- Recibir notificaciones de alertas tempranas.
+- Presentar solicitudes de mejora mediante el mecanismo institucional.
+- Consultar actividades de refuerzo, fechas y plazos.
+- Descargar informes de seguimiento y alertas en PDF.
+- Registrar la recepción de comunicaciones.
+
+El portal familiar no deberá permitir modificar notas, configurar reglas ni consultar información de otros estudiantes.
+
+8. PRIORIDADES DE DESARROLLO
+------------------------------
+ALTA:
+- Motor configurable de reglas del MIEE.
+- Restricción de accesos por roles.
+- Mejora de calificaciones y recálculo automático.
+- Alertas tempranas.
+- Control de oportunidades, solicitudes y plazos.
+
+MEDIA:
+- Solicitudes digitales de representantes.
+- Planes de refuerzo y acompañamiento.
+- Informes de alerta y fichas de seguimiento en PDF.
+
+POSTERIOR:
+- Estadísticas institucionales de rendimiento y progreso.
+- Indicadores consolidados por curso, nivel, materia y período.
+- Comparación de resultados de intervenciones, preservando la privacidad.
+
+9. RESTRICCIÓN DE ACCESO POR PERFILES DE USUARIO
+-------------------------------------------------
+Las opciones de parametrización del MIEE, fórmulas, ponderaciones, escalas, procedimientos de mejora, límites, plazos y criterios de alertas tempranas deberán desarrollarse EXCLUSIVAMENTE en el módulo administrativo, con acceso restringido a Secretaría, Rectorado y Coordinación Académica según sus competencias.
+
+Los docentes, estudiantes, representantes y demás perfiles no autorizados NO podrán visualizar los menús, botones ni pantallas de configuración institucional.
+
+Distribución propuesta de permisos:
+Funcionalidad                              Rectorado  Coordinación  Secretaría  Docente
+Configurar MIEE                            Sí         Sí           No          No
+Registrar documento y acta                 Sí         Sí           Sí          No
+Configurar ponderaciones y escalas         Sí         Sí           No          No
+Configurar fórmulas de recuperación        Sí         Sí           No          No
+Configurar criterios de alertas            Sí         Sí           No          No
+Establecer plazos y oportunidades          Sí         Sí           No          No
+Aprobar cambios de configuración           Sí         No           No          No
+Consultar reportes institucionales         Sí         Sí           Sí          No
+Registrar notas de sus asignaturas         No         No           No          Sí
+Ejecutar refuerzo y mejora de sus alumnos  No         No           No          Sí
+Gestionar alertas según competencias       Sí         Sí           No          Sí
+
+La aprobación formal del MIEE y sus cambios corresponde a la instancia institucional competente, conforme al procedimiento aplicable. El perfil Rectorado podrá registrar o activar la aprobación respaldada por el acta correspondiente. La distribución de permisos es una propuesta ajustable a las responsabilidades aprobadas por Andes College.
+
+INTERFAZ ADMINISTRATIVA
+- Configuración institucional y parametrización del MIEE.
+- Registro de aprobación y vigencia.
+- Fórmulas, escalas, ponderaciones y parámetros.
+- Supervisión, auditoría, control de versiones y reportes consolidados.
+- Menús visibles únicamente para roles administrativos facultados.
+
+INTERFAZ DOCENTE
+- Exclusivamente operativa, con acceso a sus asignaturas y estudiantes asignados.
+- Registro de calificaciones.
+- Gestión de solicitudes de mejora.
+- Aplicación y registro de refuerzo pedagógico.
+- Alertas de sus estudiantes y seguimiento.
+- Cálculos y validaciones automáticos conforme al MIEE vigente.
+- Sin acceso a pantallas de configuración, edición de fórmulas o reglas institucionales.
+
+SEGURIDAD Y CONTROL DE ACCESO
+- Ocultar por completo los menús administrativos para roles no autorizados.
+- Validar permisos tanto en la interfaz como en el servidor y la base de datos.
+- Impedir el acceso no autorizado mediante enlaces directos o llamadas a servicios.
+- Aislar los datos, configuraciones y usuarios de cada institución.
+- Registrar quién configuró, modificó, revisó y aprobó cada regla.
+- Mantener historial de versiones y fecha de vigencia de cada cambio.
+- No aplicar cambios retroactivos que alteren calificaciones consolidadas sin procedimiento autorizado.
+- Restringir reportes, alertas y expedientes a los responsables autorizados.
+
+PRINCIPIO FUNDAMENTAL: el docente ejecuta los procedimientos pedagógicos, pero no configura las reglas que los gobiernan. Los cálculos y validaciones se aplicarán automáticamente según la configuración institucional aprobada y la normativa vigente.
+
+10. OBSERVACIÓN GENERAL
+-------------------------
+KhipuEscolar deberá concebirse como una plataforma integral de gestión académica, evaluación y acompañamiento pedagógico multiinstitucional, utilizando Andes College como institución piloto.
+
+Su característica diferenciadora será la capacidad de adaptarse al MIEE aprobado de cada institución, mantener las normas nacionales obligatorias y personalizar los procedimientos que la normativa delega a cada establecimiento. No se trata solamente de un registro de notas, sino de un sistema de seguimiento, intervención, comunicación y toma de decisiones pedagógicas.
+
+DOCUMENTOS DE REFERENCIA
+- Video "NOTA ALERTA TEMPRANA.mp4", duración aproximada 1 minuto y 44 segundos; análisis visual y de subtítulos.
+- Acuerdo MINEDEC-MINEDEC-2026-00082-A, artículos 10 a 16.
+- Instructivo de Evaluación Estudiantil 2026, páginas 31 a 39.
+- Modelo Institucional de Evaluación Educativa de Andes College 2026–2030, capítulos VI, VII y VIII; apartados 4.4 y 6.2 a 6.4.
+
+NOTA DE REVISIÓN
+Se identificó la página de KhipuEscolar en fase demo, pero no fue posible acceder a las pantallas internas. Estas observaciones son propuestas de mejora funcional, no una auditoría de características ya implementadas. La copia del MIEE consultada contiene los campos de acta de aprobación sin completar; deberá comprobarse la versión efectivamente aprobada antes de publicar la configuración.

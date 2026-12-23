@@ -64,6 +64,74 @@ service cloud.firestore {
     }
 
     // Entity Validation Blueprints
+    function isValidMieeConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'documentTitle', 'actaNumber', 'approvalDate', 'validityPeriod', 'version',
+          'effectiveDate', 'levelsSummary', 'status', 'projectIncludedInSummative',
+          'formativeMaxPerTrimester', 'formativeMaxPerYear', 'formativeEvidenceCountMid',
+          'formativeEvidenceCountLow', 'summativeDirectMin', 'summativeDirectMax',
+          'summativeDirectCap', 'summativeDirectMaxPerSubject', 'summativeDirectMaxOverall',
+          'summativeDirectRequestBusinessDays', 'summativeReinfMin', 'summativeReinfMax',
+          'summativeReinfCap', 'summativeReinfFormula', 'summativeReinfMaxPerSubject',
+          'summativeReinfMaxOverall', 'summativeReinfRequestBusinessDays', 'summativeReinfApplyDays',
+          'preserveOriginalIfLower', 'excludeSupletorio', 'exactSevenAction',
+          'alertMissingConsecutive', 'alertMissingAccumulated', 'alertQualitativeRange', 'changeLog'
+        ]) &&
+        cfg.keys().hasOnly([
+          'documentTitle', 'actaNumber', 'approvalDate', 'validityPeriod', 'version',
+          'effectiveDate', 'levelsSummary', 'status', 'approvedBy', 'approvedAt',
+          'updatedBy', 'updatedAt', 'projectIncludedInSummative',
+          'formativeMaxPerTrimester', 'formativeMaxPerYear', 'formativeEvidenceCountMid',
+          'formativeEvidenceCountLow', 'summativeDirectMin', 'summativeDirectMax',
+          'summativeDirectCap', 'summativeDirectMaxPerSubject', 'summativeDirectMaxOverall',
+          'summativeDirectRequestBusinessDays', 'summativeReinfMin', 'summativeReinfMax',
+          'summativeReinfCap', 'summativeReinfFormula', 'summativeReinfMaxPerSubject',
+          'summativeReinfMaxOverall', 'summativeReinfRequestBusinessDays', 'summativeReinfApplyDays',
+          'preserveOriginalIfLower', 'excludeSupletorio', 'exactSevenAction',
+          'alertMissingConsecutive', 'alertMissingAccumulated', 'alertQualitativeRange', 'changeLog'
+        ]) &&
+        cfg.documentTitle is string && cfg.documentTitle.size() <= 200 &&
+        cfg.actaNumber is string && cfg.actaNumber.size() <= 80 &&
+        cfg.approvalDate is string && cfg.approvalDate.size() <= 20 &&
+        cfg.validityPeriod is string && cfg.validityPeriod.size() <= 40 &&
+        cfg.version is string && cfg.version.size() <= 40 &&
+        cfg.effectiveDate is string && cfg.effectiveDate.size() <= 20 &&
+        cfg.levelsSummary is string && cfg.levelsSummary.size() <= 200 &&
+        cfg.status is string && cfg.status in ['borrador', 'aprobado'] &&
+        (!('approvedBy' in cfg) || (cfg.approvedBy is string && cfg.approvedBy.size() <= 120)) &&
+        (!('approvedAt' in cfg) || (cfg.approvedAt is string && cfg.approvedAt.size() <= 40)) &&
+        (!('updatedBy' in cfg) || (cfg.updatedBy is string && cfg.updatedBy.size() <= 120)) &&
+        (!('updatedAt' in cfg) || (cfg.updatedAt is string && cfg.updatedAt.size() <= 40)) &&
+        cfg.projectIncludedInSummative is bool &&
+        cfg.formativeMaxPerTrimester is number && cfg.formativeMaxPerTrimester >= 0 && cfg.formativeMaxPerTrimester <= 20 &&
+        cfg.formativeMaxPerYear is number && cfg.formativeMaxPerYear >= 0 && cfg.formativeMaxPerYear <= 60 &&
+        cfg.formativeEvidenceCountMid is number && cfg.formativeEvidenceCountMid >= 1 && cfg.formativeEvidenceCountMid <= 10 &&
+        cfg.formativeEvidenceCountLow is number && cfg.formativeEvidenceCountLow >= 1 && cfg.formativeEvidenceCountLow <= 10 &&
+        cfg.summativeDirectMin is number && cfg.summativeDirectMin >= 0 && cfg.summativeDirectMin <= 10 &&
+        cfg.summativeDirectMax is number && cfg.summativeDirectMax >= 0 && cfg.summativeDirectMax <= 10 &&
+        cfg.summativeDirectCap is number && cfg.summativeDirectCap >= 0 && cfg.summativeDirectCap <= 10 &&
+        cfg.summativeDirectMaxPerSubject is number && cfg.summativeDirectMaxPerSubject >= 0 && cfg.summativeDirectMaxPerSubject <= 10 &&
+        cfg.summativeDirectMaxOverall is number && cfg.summativeDirectMaxOverall >= 0 && cfg.summativeDirectMaxOverall <= 30 &&
+        cfg.summativeDirectRequestBusinessDays is number && cfg.summativeDirectRequestBusinessDays >= 1 && cfg.summativeDirectRequestBusinessDays <= 30 &&
+        cfg.summativeReinfMin is number && cfg.summativeReinfMin >= 0 && cfg.summativeReinfMin <= 10 &&
+        cfg.summativeReinfMax is number && cfg.summativeReinfMax >= 0 && cfg.summativeReinfMax <= 10 &&
+        cfg.summativeReinfCap is number && cfg.summativeReinfCap >= 0 && cfg.summativeReinfCap <= 10 &&
+        cfg.summativeReinfFormula is string && cfg.summativeReinfFormula in ['promedio_2', 'promedio_3_miee_644'] &&
+        cfg.summativeReinfMaxPerSubject is number && cfg.summativeReinfMaxPerSubject >= 0 && cfg.summativeReinfMaxPerSubject <= 10 &&
+        cfg.summativeReinfMaxOverall is number && cfg.summativeReinfMaxOverall >= 0 && cfg.summativeReinfMaxOverall <= 30 &&
+        cfg.summativeReinfRequestBusinessDays is number && cfg.summativeReinfRequestBusinessDays >= 1 && cfg.summativeReinfRequestBusinessDays <= 30 &&
+        cfg.summativeReinfApplyDays is number && cfg.summativeReinfApplyDays >= 1 && cfg.summativeReinfApplyDays <= 30 &&
+        cfg.preserveOriginalIfLower is bool &&
+        cfg.excludeSupletorio is bool &&
+        cfg.exactSevenAction is string && cfg.exactSevenAction == 'revision_institucional' &&
+        cfg.alertMissingConsecutive is number && cfg.alertMissingConsecutive >= 1 && cfg.alertMissingConsecutive <= 20 &&
+        cfg.alertMissingAccumulated is number && cfg.alertMissingAccumulated >= 1 && cfg.alertMissingAccumulated <= 30 &&
+        cfg.alertQualitativeRange is string && cfg.alertQualitativeRange.size() <= 40 &&
+        cfg.changeLog is list && cfg.changeLog.size() <= 15 &&
+        (cfg.changeLog.size() == 0 || cfg.changeLog[0] is map);
+    }
+
     function isValidSchool(data) {
       return data.keys().hasAll([
           'institutionName', 'academicYear', 'activePeriodId',
@@ -71,7 +139,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'institutionName', 'academicYear', 'activePeriodId',
-          'evaluationModel', 'periods', 'ownerId', 'createdAt', 'updatedAt'
+          'evaluationModel', 'mieeConfig', 'periods', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.institutionName is string && data.institutionName.size() >= 2 && data.institutionName.size() <= 160 &&
         data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 32 &&
@@ -94,6 +162,7 @@ service cloud.firestore {
         data.evaluationModel.weights.proyecto is number &&
         data.evaluationModel.weights.interdisciplinar is number &&
         data.evaluationModel.weights.examen is number &&
+        (!('mieeConfig' in data) || isValidMieeConfig(data.mieeConfig)) &&
         data.periods is list && data.periods.size() >= 1 && data.periods.size() <= 6 &&
         data.periods[0] is map &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
@@ -105,15 +174,16 @@ service cloud.firestore {
           'cedula', 'fullName', 'title', 'specialty', 'roles', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'cedula', 'fullName', 'title', 'specialty', 'roles', 'avatarUrl', 'ownerId', 'createdAt', 'updatedAt'
+          'cedula', 'fullName', 'title', 'specialty', 'roles', 'tutorCourseId', 'avatarUrl', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.cedula is string && data.cedula.size() == 10 && data.cedula.matches('^[0-9]{10}$') &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.specialty is string && data.specialty.size() >= 2 && data.specialty.size() <= 160 &&
-        data.roles is list && data.roles.size() >= 1 && data.roles.size() <= 4 &&
+        data.roles is list && data.roles.size() >= 1 && data.roles.size() <= 7 &&
         data.roles[0] is string &&
-        data.roles.hasOnly(['docente', 'coordinador']) &&
+        data.roles.hasOnly(['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece']) &&
+        (!('tutorCourseId' in data) || isValidId(data.tutorCourseId)) &&
         (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300)) &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.createdAt is timestamp && data.updatedAt is timestamp;
@@ -223,19 +293,46 @@ service cloud.firestore {
         data.createdAt is timestamp && data.updatedAt is timestamp;
     }
 
+    function isValidGradeImprovement(imp) {
+      return imp is map &&
+        imp.keys().hasAll([
+          'originalScore', 'procedure', 'additionalScore', 'finalScore',
+          'status', 'formulaApplied', 'ruleVersion', 'updatedAt'
+        ]) &&
+        imp.keys().hasOnly([
+          'originalScore', 'procedure', 'additionalScore', 'finalScore', 'status',
+          'requestDate', 'requestedBy', 'approvedBy', 'reinforcementEvidence',
+          'formulaApplied', 'ruleVersion', 'updatedBy', 'updatedAt'
+        ]) &&
+        imp.originalScore is number && imp.originalScore >= 0 && imp.originalScore <= 10 &&
+        imp.procedure is string && imp.procedure in ['formativa', 'sumativa_directa', 'sumativa_refuerzo'] &&
+        (imp.additionalScore == null || (imp.additionalScore is number && imp.additionalScore >= 0 && imp.additionalScore <= 10)) &&
+        imp.finalScore is number && imp.finalScore >= 0 && imp.finalScore <= 10 &&
+        imp.status is string && imp.status in ['mejorada', 'requiere_seguimiento', 'sin_concluir', 'revision_institucional'] &&
+        (!('requestDate' in imp) || (imp.requestDate is string && imp.requestDate.size() <= 20)) &&
+        (!('requestedBy' in imp) || (imp.requestedBy is string && imp.requestedBy.size() <= 120)) &&
+        (!('approvedBy' in imp) || (imp.approvedBy is string && imp.approvedBy.size() <= 120)) &&
+        (!('reinforcementEvidence' in imp) || (imp.reinforcementEvidence is string && imp.reinforcementEvidence.size() <= 300)) &&
+        imp.formulaApplied is string && imp.formulaApplied.size() <= 220 &&
+        imp.ruleVersion is string && imp.ruleVersion.size() <= 40 &&
+        (!('updatedBy' in imp) || (imp.updatedBy is string && imp.updatedBy.size() <= 120)) &&
+        imp.updatedAt is string && imp.updatedAt.size() <= 40;
+    }
+
     function isValidGrade(data) {
       return data.keys().hasAll([
           'studentId', 'activityId', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'studentId', 'activityId', 'score', 'observation', 'submittedByStudent',
-          'ownerId', 'createdAt', 'updatedAt'
+          'improvement', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.studentId) &&
         isValidId(data.activityId) &&
         (!('score' in data) || data.score == null || (data.score is number && data.score >= 0 && data.score <= 10)) &&
         (!('observation' in data) || (data.observation is string && data.observation.size() <= 300)) &&
         (!('submittedByStudent' in data) || data.submittedByStudent is bool) &&
+        (!('improvement' in data) || isValidGradeImprovement(data.improvement)) &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.createdAt is timestamp && data.updatedAt is timestamp;
     }
@@ -384,7 +481,7 @@ service cloud.firestore {
         isOwnerOrAdmin(existing()) &&
         validUpdateImmutables() && (
           isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['activePeriodId', 'periods', 'evaluationModel', 'institutionName', 'academicYear', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['activePeriodId', 'periods', 'evaluationModel', 'mieeConfig', 'institutionName', 'academicYear', 'updatedAt'])
         );
       allow delete: if isVerified() && isValidId(schoolId) && isOwnerOrAdmin(existing());
 
@@ -401,7 +498,7 @@ service cloud.firestore {
           isSchoolOwner(schoolId) &&
           validUpdateImmutables() && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'title', 'specialty', 'roles', 'avatarUrl', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'title', 'specialty', 'roles', 'tutorCourseId', 'avatarUrl', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(teacherId) && isOwnerOrAdmin(existing());
       }
@@ -509,7 +606,7 @@ service cloud.firestore {
           isSchoolOwner(schoolId) &&
           validUpdateImmutables() && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['score', 'observation', 'submittedByStudent', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['score', 'observation', 'submittedByStudent', 'improvement', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(gradeId) && isOwnerOrAdmin(existing());
       }

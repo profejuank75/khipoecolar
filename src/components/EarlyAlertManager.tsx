@@ -50,6 +50,7 @@ import {
 import {
   computeEarlyAlertFinalScore,
   computeRatBlockSimulation,
+  getEarlyAlertMieeLevel,
   normalizeSlotIdPart,
   truncateToTwoDecimals,
 } from '../utils/evaluation';
@@ -165,6 +166,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('all');
   const [selectedMoment, setSelectedMoment] = useState<'all' | EarlyAlertMoment>('all');
+  const [selectedLevel, setSelectedLevel] = useState<'all' | '1' | '2' | '3'>('all');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedAlertId, setSelectedAlertId] = useState<string>('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
@@ -339,9 +341,19 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
       if (selectedSubjectId !== 'all' && a.subjectId !== selectedSubjectId) return false;
       if (selectedMoment !== 'all' && a.moment !== selectedMoment) return false;
       if (selectedMonth !== 'all' && a.reportMonth !== selectedMonth) return false;
+      if (selectedLevel !== 'all' && String(getEarlyAlertMieeLevel(a).level) !== selectedLevel) {
+        return false;
+      }
       return true;
     });
-  }, [state.earlyAlerts, selectedCourseId, selectedSubjectId, selectedMoment, selectedMonth]);
+  }, [
+    state.earlyAlerts,
+    selectedCourseId,
+    selectedSubjectId,
+    selectedMoment,
+    selectedMonth,
+    selectedLevel,
+  ]);
 
   // Auto-select first matching case when selection becomes invalid
   useEffect(() => {
@@ -389,7 +401,10 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
       (a) => (a.finalScore !== null && a.finalScore >= 7.0) || a.decision === 'cerrar'
     ).length;
     const deceCount = list.filter((a) => a.decision === 'dece' || a.notifDECE).length;
-    return { total, momento1, momento2, underSeven, passedOrClosed, deceCount };
+    const nivel1 = list.filter((a) => getEarlyAlertMieeLevel(a).level === 1).length;
+    const nivel2 = list.filter((a) => getEarlyAlertMieeLevel(a).level === 2).length;
+    const nivel3 = list.filter((a) => getEarlyAlertMieeLevel(a).level === 3).length;
+    return { total, momento1, momento2, underSeven, passedOrClosed, deceCount, nivel1, nivel2, nivel3 };
   }, [filteredAlerts]);
 
   const getNamesForCase = (c: EarlyAlertCase) => {
@@ -1037,7 +1052,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
             {kpis.total}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">
-            {kpis.momento1} formativas · {kpis.momento2} sumativas
+            N1: {kpis.nivel1} · N2: {kpis.nivel2} · N3: {kpis.nivel3}
           </p>
         </div>
 
@@ -1112,6 +1127,17 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
             <option value="all">Todos los momentos</option>
             <option value="formativa_continua">Momento 1 · Durante el trimestre</option>
             <option value="cierre_sumativa">Momento 2 · Cierre / Sumativa</option>
+          </select>
+
+          <select
+            value={selectedLevel}
+            onChange={(e) => setSelectedLevel(e.target.value as 'all' | '1' | '2' | '3')}
+            className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-800"
+          >
+            <option value="all">Todos los niveles MIEE</option>
+            <option value="1">Nivel 1 · Alerta preventiva</option>
+            <option value="2">Nivel 2 · Intervención institucional</option>
+            <option value="3">Nivel 3 · Apoyo especializado</option>
           </select>
 
           <select
@@ -1222,6 +1248,23 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                                 {c.alertNumber}
                               </div>
                               <div className="text-[11px] text-slate-500">{c.reportMonth}</div>
+                              {(() => {
+                                const lvl = getEarlyAlertMieeLevel(c);
+                                const cls =
+                                  lvl.tone === 'red'
+                                    ? 'bg-red-50 text-red-700 border-red-200'
+                                    : lvl.tone === 'amber'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : 'bg-blue-50 text-blue-700 border-blue-200';
+                                return (
+                                  <span
+                                    title={lvl.responsible}
+                                    className={`inline-block mt-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border whitespace-nowrap ${cls}`}
+                                  >
+                                    {lvl.shortLabel} · {lvl.label}
+                                  </span>
+                                );
+                              })()}
                             </td>
                             <td className="py-2.5 px-3 align-top">
                               <div className="font-semibold text-slate-900">{names.studentName}</div>

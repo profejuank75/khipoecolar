@@ -7,30 +7,38 @@ import {
   Scale,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import {
   ACTIVITY_TYPE_LABELS,
   ACTIVITY_TYPE_ORDER,
   ACTIVITY_TYPE_SHORT_LABELS,
-  LAW_PRESETS,
+  DEFAULT_ANDES_MIEE_CONFIG,
+  computeGradeImprovement,
   computeStudentSubjectGrades,
+  getImprovementStatusMeta,
 } from '../utils/evaluation';
 import {
   Activity,
   ActivityType,
   EarlyAlertCase,
   EarlyAlertPrefill,
-  EvaluationWeights,
-  LawPresetId,
-  MieeReinforcementMode,
+  GradeEntry,
+  GradeImprovementProcedure,
+  UserRole,
+  canViewMieeConfig,
 } from '../types/education';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
+import { MieeConfigPanel } from './MieeConfigPanel';
 
 interface GradebookAndLawProps {
   initialCourseId?: string;
   initialSubjectId?: string;
+  activeRole?: UserRole;
+  actorName?: string;
   onActivateEarlyAlert?: (prefill: EarlyAlertPrefill) => void;
 }
 
@@ -207,15 +215,19 @@ const ITEM_GROUP_STYLES: Record<
 export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
   initialCourseId,
   initialSubjectId,
+  activeRole = 'docente',
+  actorName = 'Docente Responsable',
   onActivateEarlyAlert,
 }) => {
   const {
     state,
-    applyLawPreset,
-    updateEvaluationModel,
     upsertGrade,
+    upsertGradeImprovement,
     createActivity,
   } = useSchool();
+
+  const canConfigureMiee = canViewMieeConfig(activeRole);
+  const mieeConfig = state.mieeConfig ?? DEFAULT_ANDES_MIEE_CONFIG;
 
   const findExistingAlert = (
     studentId: string,
@@ -270,6 +282,53 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
   const [showQuickCreate, setShowQuickCreate] = useState(false);
   const [showNormativaModal, setShowNormativaModal] = useState(false);
 
+  // In-place grade improvement modal state
+  const [impTarget, setImpTarget] = useState<{
+    studentId: string;
+    studentName: string;
+    activity: Activity;
+    entry?: GradeEntry;
+  } | null>(null);
+  const [impProcedure, setImpProcedure] =
+    useState<GradeImprovementProcedure>('sumativa_refuerzo');
+  const [impAdditionalDraft, setImpAdditionalDraft] = useState('');
+  const [impRequestDate, setImpRequestDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [impRequestedBy, setImpRequestedBy] = useState('');
+  const [impEvidence, setImpEvidence] = useState('');
+
+  const openImprovementModal = (
+    studentId: string,
+    studentName: string,
+    activity: Activity,
+    entry?: GradeEntry
+  ) => {
+    const score = entry?.improvement?.originalScore ?? entry?.score ?? 0;
+    const isSummative =
+      activity.type === 'examen' || activity.type === 'interdisciplinar';
+    const defaultProc: GradeImprovementProcedure =
+      entry?.improvement?.procedure ??
+      (isSummative
+        ? score > 7 && score < 9
+          ? 'sumativa_directa'
+          : 'sumativa_refuerzo'
+        : 'formativa');
+    setImpTarget({ studentId, studentName, activity, entry });
+    setImpProcedure(defaultProc);
+    setImpAdditionalDraft(
+      entry?.improvement?.additionalScore !== null &&
+        entry?.improvement?.additionalScore !== undefined
+        ? String(entry.improvement.additionalScore)
+        : ''
+    );
+    setImpRequestDate(
+      entry?.improvement?.requestDate ?? new Date().toISOString().slice(0, 10)
+    );
+    setImpRequestedBy(entry?.improvement?.requestedBy ?? '');
+    setImpEvidence(entry?.improvement?.reinforcementEvidence ?? '');
+  };
+
   // Quick create activity inside Gradebook
   const [newTitle, setNewTitle] = useState('');
   const [newType, setNewType] = useState<ActivityType>('tarea');
@@ -302,14 +361,10 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
   };
 
   const weights = state.evaluationModel.weights;
-  const weightSum =
-    weights.tarea +
-    weights.leccion +
-    weights.taller +
-    weights.proyecto +
-    weights.examen;
   const formativeSum =
     weights.tarea + weights.leccion + weights.taller + weights.proyecto;
+  const summativeSum = weights.interdisciplinar + weights.examen;
+  const weightSum = formativeSum + summativeSum;
 
   const handleCourseSelect = (nextCourseId: string) => {
     setCourseId(nextCourseId);
@@ -319,17 +374,51 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
     setSelectedStudentId(firstStu?.id ?? '');
   };
 
-  const handleWeightChange = (key: keyof EvaluationWeights, val: number) => {
-    const clamped = Math.max(0, Math.min(100, val));
-    updateEvaluationModel({
-      ...state.evaluationModel,
-      presetId: 'personalizado',
-      lawReferenceName: 'Modelo Institucional Personalizado',
-      weights: {
-        ...weights,
-        [key]: clamped,
-      },
+  const handleSaveImprovement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!impTarget) return;
+    const orig =
+      impTarget.entry?.improvement?.originalScore ?? impTarget.entry?.score ?? 0;
+    const parsedAdd =
+      impAdditionalDraft.trim() === ''
+        ? null
+        : Number(impAdditionalDraft.trim().replace(',', '.'));
+    const validAdd =
+      parsedAdd !== null && !Number.isNaN(parsedAdd)
+        ? Math.max(0, Math.min(10, parsedAdd))
+        : null;
+    const calc = computeGradeImprovement({
+      originalScore: orig,
+      additionalScore: validAdd,
+      procedure: impProcedure,
+      miee: mieeConfig,
     });
+    const procLabel =
+      impProcedure === 'sumativa_directa'
+        ? 'Mejora Directa Sumativa'
+        : impProcedure === 'sumativa_refuerzo'
+          ? 'Sumativa con Refuerzo'
+          : 'Mejora Formativa';
+    upsertGradeImprovement(
+      impTarget.studentId,
+      impTarget.activity.id,
+      {
+        originalScore: orig,
+        procedure: impProcedure,
+        additionalScore: validAdd,
+        finalScore: calc.finalScore,
+        status: calc.status,
+        requestDate: impRequestDate,
+        requestedBy: impRequestedBy.trim() || undefined,
+        reinforcementEvidence: impEvidence.trim() || undefined,
+        formulaApplied: calc.formulaApplied,
+        ruleVersion: mieeConfig.version,
+        updatedBy: actorName,
+        updatedAt: new Date().toISOString().slice(0, 10),
+      },
+      `${procLabel} · Orig. ${orig.toFixed(2)} -> Final ${calc.finalScore.toFixed(2)} (${mieeConfig.version})`
+    );
+    setImpTarget(null);
   };
 
   const handleQuickCreateActivity = (e: React.FormEvent) => {
@@ -414,7 +503,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
       'Estudiante',
       ...groupedActivityHeaders,
       `Formativo (${formativeSum}%)`,
-      `Examen (${weights.examen}%)`,
+      `Sumativo (${summativeSum}%)`,
       'Nota Trimestral',
       'Escala Cualitativa',
       'Estado',
@@ -480,14 +569,16 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
             <Plus className="w-4 h-4" />
             <span>Nueva Actividad</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowLawEditor((v) => !v)}
-            className="px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap"
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-            <span>Ponderación ({formativeSum}/{weights.examen})</span>
-          </button>
+          {canConfigureMiee && (
+            <button
+              type="button"
+              onClick={() => setShowLawEditor((v) => !v)}
+              className="px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>MIEE / Ponderación ({formativeSum}/{summativeSum})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowNormativaModal(true)}
@@ -520,13 +611,11 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                 <strong className="text-slate-700">Formativo {formativeSum}%:</strong>{' '}
                 Tareas {weights.tarea}% · Lecciones {weights.leccion}% · Act. Individuales{' '}
                 {weights.taller}% · Act. Grupales {weights.proyecto}% {' · '}
-                <strong className="text-slate-700">Sumativo:</strong> Examen {weights.examen}%
+                <strong className="text-slate-700">Sumativo {summativeSum}%:</strong> Proyecto
+                Interdisciplinar {weights.interdisciplinar}% + Examen {weights.examen}%
                 {' · '}
-                <strong className="text-slate-700">Refuerzo RAT (MIEE):</strong>{' '}
-                {(state.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional') ===
-                'insumo_adicional'
-                  ? 'Opción A (5.º Insumo Adicional)'
-                  : 'Opción B (Promedio Insumo Tope 7,00)'}
+                <strong className="text-slate-700">MIEE:</strong>{' '}
+                {mieeConfig.status === 'aprobado' ? 'Vigente' : 'Borrador'} ({mieeConfig.version})
               </div>
             </div>
           </div>
@@ -540,105 +629,9 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
           </div>
         </div>
 
-        {showLawEditor && (
-          <div className="pt-4 border-t border-slate-100 space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  'loei_trimestral_70_30',
-                  'clasico_quimestral_80_20',
-                  'competencias_60_40',
-                ] as LawPresetId[]
-              ).map((presetKey) => {
-                const preset = LAW_PRESETS[presetKey];
-                const isSelected = state.evaluationModel.presetId === presetKey;
-                return (
-                  <button
-                    key={presetKey}
-                    type="button"
-                    onClick={() => applyLawPreset(presetKey)}
-                    className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {preset.lawReferenceName}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {ACTIVITY_TYPE_ORDER.map((key) => (
-                <div key={key} className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    {ACTIVITY_TYPE_LABELS[key]} (%)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={weights[key]}
-                    onChange={(e) => handleWeightChange(key, Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-md tabular-nums"
-                  />
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-slate-100 space-y-2">
-              <div className="text-xs font-semibold text-slate-800">
-                Regla Institucional MIEE para Colocación Automática de Refuerzo RAT (AM 082-A Art. 10)
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {(
-                  [
-                    {
-                      id: 'insumo_adicional' as MieeReinforcementMode,
-                      title: 'Opción A: 5.º Insumo / Insumo Adicional RAT',
-                      desc: 'Mantiene la calificación baja original intacta como respaldo y añade un insumo adicional de refuerzo al bloque (tope 7,00 cuando el promedio previo era < 7,00).',
-                    },
-                    {
-                      id: 'promedio_insumo_tope_7' as MieeReinforcementMode,
-                      title: 'Opción B: Promedio Directo sobre Insumo (Tope 7,00)',
-                      desc: 'Conserva el número exacto de insumos y registra el promedio truncado inicial + refuerzo (tope 7,00 / 9,00 mejora directa), guardando la nota inicial en observación.',
-                    },
-                  ]
-                ).map((opt) => {
-                  const activeMode =
-                    state.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional';
-                  const selected = activeMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() =>
-                        updateEvaluationModel({
-                          ...state.evaluationModel,
-                          mieeReinforcementMode: opt.id,
-                        })
-                      }
-                      className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-blue-50/70 border-blue-600'
-                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-slate-900">{opt.title}</div>
-                      <div className="text-[11px] text-slate-600 mt-1">{opt.desc}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {weightSum !== 100 && (
-              <p className="text-xs font-medium text-red-700">
-                La suma de ponderaciones es {weightSum}%. Ajústala a 100% para cumplir con
-                la normativa exacta.
-              </p>
-            )}
+        {canConfigureMiee && showLawEditor && (
+          <div className="pt-4 border-t border-slate-100">
+            <MieeConfigPanel activeRole={activeRole} actorName={actorName} />
           </div>
         )}
       </section>
@@ -808,7 +801,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                   colSpan={4}
                   className="py-2 px-3 text-center bg-blue-50/90 text-blue-950"
                 >
-                  Consolidado Legal ({formativeSum}% / {weights.examen}%)
+                  Consolidado Legal ({formativeSum}% / {summativeSum}%)
                 </th>
               </tr>
 
@@ -856,7 +849,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                   Form. ({formativeSum}%)
                 </th>
                 <th className="py-2 px-3 text-right bg-slate-100/80 whitespace-nowrap">
-                  Exam. ({weights.examen}%)
+                  Sum. ({summativeSum}%)
                 </th>
                 <th className="py-2 px-3 text-right bg-blue-50/70 text-slate-900 font-semibold whitespace-nowrap">
                   Nota Final
@@ -919,52 +912,96 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                               entry?.observation,
                               existingActAlert
                             );
+                            const imp = entry?.improvement;
+                            const impMeta = imp ? getImprovementStatusMeta(imp.status) : null;
+                            const canOpenImprovement =
+                              score !== null && score !== undefined && !ratMeta.isRat;
                             return (
                               <td
                                 key={act.id}
                                 title={entry?.observation || undefined}
                                 className="py-2 px-2.5 text-right border-r border-slate-100 align-top"
                               >
-                                <div className="inline-flex items-start justify-end gap-1">
-                                  <GradeScoreInput
-                                    value={entry?.score}
-                                    submitted={entry?.submittedByStudent}
-                                    isRatActivity={ratMeta.isRat}
-                                    backupHint={ratMeta.hint}
-                                    onChange={(nextScore) =>
-                                      upsertGrade(student.id, act.id, nextScore)
-                                    }
-                                  />
-                                  {needsRat && onActivateEarlyAlert && score !== null && score !== undefined && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onActivateEarlyAlert(
-                                          buildActivityPrefill(student.id, act, score)
-                                        )
+                                <div className="inline-flex flex-col items-end gap-1">
+                                  <div className="inline-flex items-start justify-end gap-1">
+                                    <GradeScoreInput
+                                      value={entry?.score}
+                                      submitted={entry?.submittedByStudent}
+                                      isRatActivity={ratMeta.isRat}
+                                      backupHint={
+                                        imp
+                                          ? `Orig. ${imp.originalScore.toFixed(2)}`
+                                          : ratMeta.hint
                                       }
-                                      title={
-                                        score > 7
-                                          ? 'Activar Mejora Directa (7.01–8.99)'
-                                          : 'Activar Alerta Temprana RAT (< 7.00)'
+                                      onChange={(nextScore) =>
+                                        upsertGrade(student.id, act.id, nextScore)
                                       }
-                                      className={`px-1.5 py-1 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
-                                        existingActAlert
-                                          ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                                          : score > 7
-                                            ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-                                            : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
-                                      }`}
+                                    />
+                                    <div className="flex flex-col gap-0.5 shrink-0">
+                                      {canOpenImprovement && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openImprovementModal(
+                                              student.id,
+                                              student.fullName,
+                                              act,
+                                              entry
+                                            )
+                                          }
+                                          title="Gestionar mejora o refuerzo sin duplicar insumo (reglas MIEE)"
+                                          className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                                            imp
+                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                                          <span>Mejora</span>
+                                        </button>
+                                      )}
+                                      {needsRat &&
+                                        onActivateEarlyAlert &&
+                                        score !== null &&
+                                        score !== undefined && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              onActivateEarlyAlert(
+                                                buildActivityPrefill(student.id, act, score)
+                                              )
+                                            }
+                                            title={
+                                              score > 7
+                                                ? 'Activar Mejora Directa (7.01–8.99)'
+                                                : 'Activar Alerta Temprana RAT (< 7.00)'
+                                            }
+                                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                                              existingActAlert
+                                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                                : score > 7
+                                                  ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                                  : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                            }`}
+                                          >
+                                            <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                                            <span>
+                                              {existingActAlert
+                                                ? 'En RAT'
+                                                : score > 7
+                                                  ? 'RAT Dir.'
+                                                  : 'RAT'}
+                                            </span>
+                                          </button>
+                                        )}
+                                    </div>
+                                  </div>
+                                  {imp && impMeta && (
+                                    <span
+                                      className={`px-1.5 py-0.5 text-[9px] font-semibold rounded border whitespace-nowrap ${impMeta.className}`}
                                     >
-                                      <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
-                                      <span>
-                                        {existingActAlert
-                                          ? 'En RAT'
-                                          : score > 7
-                                            ? 'Mejora'
-                                            : 'RAT'}
-                                      </span>
-                                    </button>
+                                      {impMeta.label}
+                                    </span>
                                   )}
                                 </div>
                               </td>
@@ -1291,7 +1328,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500">Examen ({weights.examen}%): </span>
+                    <span className="text-slate-500">Sumativo ({summativeSum}%): </span>
                     <span className="font-mono font-semibold text-slate-900">
                       {comp.summativeWeighted?.toFixed(2) ?? '—'}
                     </span>
@@ -1441,11 +1478,32 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                                 value={entry?.score}
                                 submitted={entry?.submittedByStudent}
                                 isRatActivity={ratMeta.isRat}
-                                backupHint={ratMeta.hint}
+                                backupHint={
+                                  entry?.improvement
+                                    ? `Orig. ${entry.improvement.originalScore.toFixed(2)}`
+                                    : ratMeta.hint
+                                }
                                 onChange={(nextScore) =>
                                   upsertGrade(activeStudent.id, act.id, nextScore)
                                 }
                               />
+                              {score !== null && score !== undefined && !ratMeta.isRat && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openImprovementModal(
+                                      activeStudent.id,
+                                      activeStudent.fullName,
+                                      act,
+                                      entry
+                                    )
+                                  }
+                                  className="px-2 py-1 text-[11px] font-semibold rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                                >
+                                  <Sparkles className="w-3 h-3 shrink-0" />
+                                  <span>Gestionar Mejora</span>
+                                </button>
+                              )}
                               {needsRat && onActivateEarlyAlert && score !== null && score !== undefined && (
                                 <button
                                   type="button"
@@ -1484,6 +1542,184 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
           </div>
         </div>
       )}
+
+      {impTarget && (() => {
+        const origScore =
+          impTarget.entry?.improvement?.originalScore ?? impTarget.entry?.score ?? 0;
+        const parsedAdd =
+          impAdditionalDraft.trim() === ''
+            ? null
+            : Number(impAdditionalDraft.trim().replace(',', '.'));
+        const validAdd =
+          parsedAdd !== null && !Number.isNaN(parsedAdd)
+            ? Math.max(0, Math.min(10, parsedAdd))
+            : null;
+        const preview = computeGradeImprovement({
+          originalScore: origScore,
+          additionalScore: validAdd,
+          procedure: impProcedure,
+          miee: mieeConfig,
+        });
+        const statusMeta = getImprovementStatusMeta(preview.status);
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+            <form
+              onSubmit={handleSaveImprovement}
+              className="w-full max-w-lg bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Gestionar Mejora / Refuerzo (Sin duplicar insumo)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {impTarget.studentName} · {impTarget.activity.title}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImpTarget(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="text-[11px] text-slate-500">Original respaldada</div>
+                    <div className="text-base font-mono font-bold text-slate-900 tabular-nums">
+                      {origScore.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg">
+                    <div className="text-[11px] text-blue-700">Resultado final</div>
+                    <div className="text-base font-mono font-bold text-blue-950 tabular-nums">
+                      {preview.finalScore.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-between">
+                    <div className="text-[11px] text-slate-500">Estado</div>
+                    <span
+                      className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded border w-fit ${statusMeta.className}`}
+                    >
+                      {statusMeta.label}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Procedimiento (regla MIEE fija)
+                    </label>
+                    <select
+                      value={impProcedure}
+                      onChange={(e) =>
+                        setImpProcedure(e.target.value as GradeImprovementProcedure)
+                      }
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="formativa">A) Mejora Formativa</option>
+                      <option value="sumativa_directa">
+                        B) Mejora Directa Sumativa (tope {mieeConfig.summativeDirectCap.toFixed(2)})
+                      </option>
+                      <option value="sumativa_refuerzo">
+                        C) Sumativa con Refuerzo (tope {mieeConfig.summativeReinfCap.toFixed(2)})
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Evaluación adicional (0–10)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Pendiente si está vacío"
+                      value={impAdditionalDraft}
+                      onChange={(e) => setImpAdditionalDraft(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Fecha de solicitud
+                    </label>
+                    <input
+                      type="date"
+                      value={impRequestDate}
+                      onChange={(e) => setImpRequestDate(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      Solicitado por (PPFF / Estudiante)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ej. Solicitud escrita representante"
+                      value={impRequestedBy}
+                      onChange={(e) => setImpRequestedBy(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Evidencia de retroalimentación y refuerzo
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Ej. Taller guiado, guía de práctica DUA y rúbrica revisada..."
+                    value={impEvidence}
+                    onChange={(e) => setImpEvidence(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                  />
+                </div>
+
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-600 space-y-0.5">
+                  <div>
+                    <strong className="text-slate-800">Fórmula aplicada:</strong>{' '}
+                    <span className="font-mono">{preview.formulaApplied}</span>
+                  </div>
+                  <div>
+                    <strong className="text-slate-800">Versión MIEE:</strong>{' '}
+                    <span className="font-mono">{mieeConfig.version}</span> · La nota original se
+                    mantiene en el historial y el promedio se recalcula automáticamente sin
+                    duplicar la actividad.
+                  </div>
+                </div>
+
+                {preview.warning && (
+                  <div className="p-2.5 bg-purple-50 border border-purple-200 rounded-lg text-[11px] text-purple-900 font-medium">
+                    {preview.warning}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImpTarget(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                >
+                  Guardar Mejora en el Aporte
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       <MinEducNormativaModal
         isOpen={showNormativaModal}

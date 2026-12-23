@@ -34,7 +34,13 @@ import { KhipuLogo } from './components/KhipuLogo';
 import { Avatar } from './components/Avatar';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { EarlyAlertPrefill, TeacherProfile, UserRole } from './types/education';
+import {
+  EarlyAlertPrefill,
+  TeacherProfile,
+  USER_ROLE_LABELS,
+  UserRole,
+  isManagementRole,
+} from './types/education';
 
 const AUTH_STORAGE_KEY = 'khipuescolar_auth_v2';
 
@@ -88,7 +94,9 @@ const PlatformWorkspace: React.FC = () => {
   );
   const [section, setSection] = useState<PortalSection>(() => {
     const session = loadAuthSession();
-    return session?.activeRole === 'coordinador' ? 'coordinacion' : 'mis_cursos';
+    return session?.activeRole && isManagementRole(session.activeRole)
+      ? 'coordinacion'
+      : 'mis_cursos';
   });
   const [focusedCourseId, setFocusedCourseId] = useState<string | undefined>(
     undefined
@@ -121,7 +129,7 @@ const PlatformWorkspace: React.FC = () => {
   const handleLoginSuccess = (teacher: TeacherProfile, initialRole: UserRole) => {
     saveSession({ teacherId: teacher.id, activeRole: initialRole });
     setWorkspaceMode('portal');
-    setSection(initialRole === 'coordinador' ? 'coordinacion' : 'mis_cursos');
+    setSection(isManagementRole(initialRole) ? 'coordinacion' : 'mis_cursos');
   };
 
   const handleSwitchRole = (role: UserRole) => {
@@ -129,7 +137,7 @@ const PlatformWorkspace: React.FC = () => {
     if (!currentTeacher.roles.includes(role)) return;
     saveSession({ teacherId: currentTeacher.id, activeRole: role });
     setWorkspaceMode('portal');
-    setSection(role === 'coordinador' ? 'coordinacion' : 'mis_cursos');
+    setSection(isManagementRole(role) ? 'coordinacion' : 'mis_cursos');
   };
 
   const handleLogout = async () => {
@@ -195,7 +203,7 @@ const PlatformWorkspace: React.FC = () => {
   const activeRole: UserRole = authSession?.activeRole ?? 'docente';
 
   const navItems: [PortalSection, string][] =
-    activeRole === 'coordinador'
+    isManagementRole(activeRole)
       ? [
           ['coordinacion', 'Carga Horaria'],
           ['cursos', 'Cursos'],
@@ -254,7 +262,7 @@ const PlatformWorkspace: React.FC = () => {
                 return;
               }
               setWorkspaceMode('portal');
-              setSection(activeRole === 'coordinador' ? 'coordinacion' : 'mis_cursos');
+              setSection(isManagementRole(activeRole) ? 'coordinacion' : 'mis_cursos');
             }}
             className="text-left"
           >
@@ -339,40 +347,32 @@ const PlatformWorkspace: React.FC = () => {
               </div>
 
               {currentTeacher.roles.length > 1 && (
-                <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchRole('docente')}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      activeRole === 'docente'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Docente
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchRole('coordinador')}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      activeRole === 'coordinador'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Coordinador
-                  </button>
+                <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
+                  {currentTeacher.roles.map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => handleSwitchRole(role)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        activeRole === role
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {USER_ROLE_LABELS[role]}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 ml-auto">
-              {/* Firestore Cloud Sync Status / Explicit Action */}
+              {/* Cloud Sync Status / Explicit Action */}
               {cloudConnected ? (
                 cloudHasData ? (
                   <span className="text-xs font-medium text-emerald-700 inline-flex items-center gap-1.5 px-2 py-1">
                     <Cloud className="w-3.5 h-3.5" />
-                    <span>Firestore sincronizado</span>
+                    <span>Datos en Nube Sincronizados</span>
                   </span>
                 ) : (
                   <button
@@ -384,8 +384,8 @@ const PlatformWorkspace: React.FC = () => {
                     <CloudUpload className="w-3.5 h-3.5" />
                     <span>
                       {cloudSyncing
-                        ? 'Subiendo a Firestore...'
-                        : 'Guardar Malla 1.º–3.º BGU en Nube'}
+                        ? 'Guardando en Nube...'
+                        : 'Guardar Malla en Nube'}
                     </span>
                   </button>
                 )
@@ -396,7 +396,7 @@ const PlatformWorkspace: React.FC = () => {
                   className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Cloud className="w-3.5 h-3.5" />
-                  <span>Conectar Firestore</span>
+                  <span>Sincronizar Datos Nube</span>
                 </button>
               )}
 
@@ -461,11 +461,20 @@ const PlatformWorkspace: React.FC = () => {
                   onOpenCourseActivities={handleOpenCourseActivities}
                   onOpenCourseGrades={handleOpenCourseGrades}
                   onOpenCourseAttendance={handleOpenCourseAttendance}
-                  onSwitchToCoordinator={() => handleSwitchRole('coordinador')}
+                  onSwitchToCoordinator={() =>
+                    handleSwitchRole(
+                      currentTeacher.roles.find(isManagementRole) ?? 'coordinador'
+                    )
+                  }
                   onNavigateSection={(sec) => setSection(sec as PortalSection)}
                 />
               )}
-              {section === 'coordinacion' && <CoordinatorWorkload />}
+              {section === 'coordinacion' && (
+                <CoordinatorWorkload
+                  activeRole={activeRole}
+                  actorName={currentTeacher.fullName}
+                />
+              )}
               {section === 'resumen' && (
                 <DashboardOverview
                   onNavigate={setSection}
@@ -489,6 +498,8 @@ const PlatformWorkspace: React.FC = () => {
                   key={`grd-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
                   initialSubjectId={focusedSubjectId}
+                  activeRole={activeRole}
+                  actorName={currentTeacher.fullName}
                   onActivateEarlyAlert={handleActivateEarlyAlert}
                 />
               )}

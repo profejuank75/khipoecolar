@@ -10,7 +10,11 @@ import {
   Subject,
   TeacherProfile,
 } from '../types/education';
-import { LAW_PRESETS, generateConflictFreeSchedule } from '../utils/evaluation';
+import {
+  DEFAULT_ANDES_MIEE_CONFIG,
+  LAW_PRESETS,
+  generateConflictFreeSchedule,
+} from '../utils/evaluation';
 import {
   DECISIONES_CATALOG,
   DIFICULTADES_CATALOG,
@@ -27,9 +31,18 @@ const TEACHERS: TeacherProfile[] = [
     password: '0602914533',
     fullName: 'Ing. Juan Montenegro',
     title: 'Coordinador Académico y Docente',
-    specialty: 'Computación (1.º–7.º EGB) y Robótica (8.º EGB–3.º BGU)',
+    specialty: 'Acompañamiento Integral en el Aula, Robótica Educativa y Computación',
     roles: ['docente', 'coordinador'],
     avatarUrl: '/assets/aistudio/image_561dcec4.png',
+  },
+  {
+    id: 'tch-sec',
+    cedula: '0604834788',
+    password: '0604834788',
+    fullName: 'POMBOZA CAIZA YOSELIN SOLANGE',
+    title: 'Secretaria General',
+    specialty: 'Gestión Documental, Archivo y Matriz Institucional',
+    roles: ['secretaria'],
   },
 ];
 
@@ -482,7 +495,7 @@ const INITIAL_EARLY_ALERTS: EarlyAlertCase[] = [
 ];
 
 export const INITIAL_SCHOOL_STATE: SchoolState = {
-  institutionName: 'Unidad Educativa Andina del Saber',
+  institutionName: 'Unidad Educativa Andes College',
   academicYear: '2026 - 2027',
   teachers: TEACHERS,
   periods: [
@@ -513,6 +526,7 @@ export const INITIAL_SCHOOL_STATE: SchoolState = {
   ],
   activePeriodId: 'per-t1',
   evaluationModel: LAW_PRESETS.loei_trimestral_70_30,
+  mieeConfig: DEFAULT_ANDES_MIEE_CONFIG,
   courses: COURSES,
   subjects: SUBJECTS,
   schedule: [],

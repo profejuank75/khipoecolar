@@ -22,6 +22,7 @@ import {
   computeStudentOverallAverage,
   computeStudentSubjectGrades,
   getCourseTimeBlocks,
+  getImprovementStatusMeta,
 } from '../utils/evaluation';
 import { DayOfWeek } from '../types/education';
 import { Avatar } from './Avatar';
@@ -530,7 +531,12 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                         <div className="grid grid-cols-2 gap-2 text-xs">
                           <div className="p-2 bg-white border border-slate-200 rounded-xl">
                             <div className="text-slate-500">
-                              Formativo ({100 - state.evaluationModel.weights.examen}%)
+                              Formativo (
+                              {state.evaluationModel.weights.tarea +
+                                state.evaluationModel.weights.leccion +
+                                state.evaluationModel.weights.taller +
+                                state.evaluationModel.weights.proyecto}
+                              %)
                             </div>
                             <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
                               {comp.formativeWeighted?.toFixed(2) ?? '—'}
@@ -538,7 +544,10 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                           </div>
                           <div className="p-2 bg-white border border-slate-200 rounded-xl">
                             <div className="text-slate-500">
-                              Examen ({state.evaluationModel.weights.examen}%)
+                              Sumativo (
+                              {state.evaluationModel.weights.interdisciplinar +
+                                state.evaluationModel.weights.examen}
+                              %)
                             </div>
                             <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
                               {comp.summativeWeighted?.toFixed(2) ?? '—'}
@@ -569,6 +578,9 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                                 gr.studentId === student.id &&
                                 gr.activityId === act.id
                             );
+                            const impMeta = g?.improvement
+                              ? getImprovementStatusMeta(g.improvement.status)
+                              : null;
                             return (
                               <div
                                 key={act.id}
@@ -578,8 +590,16 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                                   <div className="font-medium text-slate-800 truncate">
                                     {act.title}
                                   </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {ACTIVITY_TYPE_LABELS[act.type]}
+                                  <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                                    <span>{ACTIVITY_TYPE_LABELS[act.type]}</span>
+                                    {g?.improvement && impMeta && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${impMeta.className}`}
+                                      >
+                                        Orig. {g.improvement.originalScore.toFixed(2)} ·{' '}
+                                        {impMeta.label}
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                                 <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">

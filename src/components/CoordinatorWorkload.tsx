@@ -1,7 +1,58 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Minus, Plus, RefreshCw, UserPlus, BookPlus } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  BookPlus,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Minus,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  Scale,
+  Trash2,
+  Upload,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
-import { SubjectIllustrationType } from '../types/education';
+import {
+  ALL_USER_ROLES,
+  SubjectIllustrationType,
+  TeacherProfile,
+  USER_ROLE_LABELS,
+  UserRole,
+  canViewMieeConfig,
+} from '../types/education';
+import {
+  ParsedTeachersCsvResult,
+  generateTeachersCsvTemplate,
+  parseTeachersCsv,
+} from '../utils/teacherCsv';
+import { MieeConfigPanel } from './MieeConfigPanel';
+
+const STANDARD_SUBJECTS = [
+  'Acompañamiento Integral en el Aula',
+  'Robótica Educativa',
+  'Computación',
+  'Matemática',
+  'Lengua y Literatura',
+  'Ciencias Naturales',
+  'Estudios Sociales',
+  'Inglés',
+  'Educación Física',
+  'Educación Cultural y Artística',
+  'Animación a la Lectura',
+  'Orientación Vocacional y Profesional',
+  'Emprendimiento y Gestión',
+  'Biología',
+  'Física',
+  'Química',
+  'Historia',
+  'Filosofía',
+  'Educación para la Ciudadanía',
+];
 
 interface WeeklyHoursControlProps {
   value: number;
@@ -21,7 +72,7 @@ const WeeklyHoursControl: React.FC<WeeklyHoursControlProps> = ({ value, onChange
       setDraft(String(value));
       return;
     }
-    const clamped = Math.max(1, Math.min(10, parsed));
+    const clamped = Math.max(1, Math.min(20, parsed));
     setDraft(String(clamped));
     if (clamped !== value) {
       onChange(clamped);
@@ -50,7 +101,7 @@ const WeeklyHoursControl: React.FC<WeeklyHoursControlProps> = ({ value, onChange
           setDraft(digits);
           if (digits !== '') {
             const parsed = parseInt(digits, 10);
-            if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 10) {
+            if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 20) {
               onChange(parsed);
             }
           }
@@ -67,8 +118,8 @@ const WeeklyHoursControl: React.FC<WeeklyHoursControlProps> = ({ value, onChange
       />
       <button
         type="button"
-        onClick={() => onChange(Math.min(10, value + 1))}
-        disabled={value >= 10}
+        onClick={() => onChange(Math.min(20, value + 1))}
+        disabled={value >= 20}
         aria-label="Aumentar horas"
         className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors"
       >
@@ -78,107 +129,445 @@ const WeeklyHoursControl: React.FC<WeeklyHoursControlProps> = ({ value, onChange
   );
 };
 
-export const CoordinatorWorkload: React.FC = () => {
+function inferIllustration(name: string): SubjectIllustrationType {
+  const lower = name.toLowerCase();
+  if (lower.includes('comput')) return 'computacion';
+  if (lower.includes('robot') || lower.includes('mecatr')) return 'robotica';
+  if (lower.includes('mat')) return 'matematica';
+  if (lower.includes('leng') || lower.includes('ingl')) return 'lengua';
+  if (lower.includes('cienc') || lower.includes('fis') || lower.includes('quim') || lower.includes('biol')) {
+    return 'ciencias';
+  }
+  return 'general';
+}
+
+interface CoordinatorWorkloadProps {
+  activeRole?: UserRole;
+  actorName?: string;
+}
+
+export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
+  activeRole = 'coordinador',
+  actorName = 'Coordinación Académica',
+}) => {
   const {
     state,
     assignSubjectTeacher,
+    saveTeacherWorkload,
+    removeSubjectAssignment,
     addTeacher,
+    updateTeacher,
+    bulkUpsertTeachers,
     addSubject,
     regenerateCourseSchedule,
   } = useSchool();
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [teacherFilter, setTeacherFilter] = useState<string>('all');
-  const [showAddTeacher, setShowAddTeacher] = useState(false);
-  const [showAddAssignment, setShowAddAssignment] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  // New teacher form
+  // Panels visibility
+  const [showTeacherForm, setShowTeacherForm] = useState(false);
+  const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
+  const [showAddAssignment, setShowAddAssignment] = useState(false);
+  const [showMieePanel, setShowMieePanel] = useState(false);
+  const showMieeAccess = canViewMieeConfig(activeRole);
+  const [showCsvPanel, setShowCsvPanel] = useState(false);
+
+  // Feedback message
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Pending workload edits per subjectId (allows editing and explicitly clicking "Guardar Carga Horaria")
+  const [pendingEdits, setPendingEdits] = useState<
+    Record<string, { teacherId: string; weeklyHours: number }>
+  >({});
+
+  // Create / edit teacher form state
   const [tCedula, setTCedula] = useState('');
   const [tName, setTName] = useState('');
+  const [tTitle, setTTitle] = useState('Docente de Planta');
   const [tSpecialty, setTSpecialty] = useState('');
+  const [tRoles, setTRoles] = useState<UserRole[]>(['docente']);
+  const [tTutorCourseId, setTTutorCourseId] = useState('');
 
-  // New assignment form
+  // Quick assignment form (top or selected teacher workbench)
   const [aCourseId, setACourseId] = useState(state.courses[0]?.id ?? '');
   const [aTeacherId, setATeacherId] = useState(state.teachers[0]?.id ?? '');
-  const [aSubName, setASubName] = useState('');
+  const [aSubName, setASubName] = useState(STANDARD_SUBJECTS[0]);
   const [aHours, setAHours] = useState('2');
 
-  const orderedCourses = [...state.courses].sort((a, b) => a.order - b.order);
+  // Selected-teacher quick assign state (reassign existing subject OR create new subject)
+  const [quickCourseId, setQuickCourseId] = useState(state.courses[0]?.id ?? '');
+  const [quickMode, setQuickMode] = useState<'existing' | 'new'>('new');
+  const [quickExistingSubId, setQuickExistingSubId] = useState('');
+  const [quickNewSubName, setQuickNewSubName] = useState(STANDARD_SUBJECTS[0]);
+  const [quickHours, setQuickHours] = useState('2');
 
-  const filteredSubjects = state.subjects
-    .map((sub) => ({
-      sub,
-      course: state.courses.find((c) => c.id === sub.courseId),
-    }))
-    .filter((item): item is { sub: typeof item.sub; course: NonNullable<typeof item.course> } =>
-      Boolean(item.course)
-    )
-    .sort((a, b) => a.course.order - b.course.order)
-    .filter(({ course, sub }) => {
-      if (courseFilter !== 'all' && course.id !== courseFilter) return false;
-      if (teacherFilter !== 'all' && sub.teacherId !== teacherFilter) return false;
-      return true;
+  // CSV import state
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [csvParsed, setCsvParsed] = useState<ParsedTeachersCsvResult | null>(null);
+  const [csvImporting, setCsvImporting] = useState(false);
+
+  const orderedCourses = useMemo(
+    () => [...state.courses].sort((a, b) => a.order - b.order),
+    [state.courses]
+  );
+
+  useEffect(() => {
+    if (!aCourseId && orderedCourses[0]?.id) {
+      setACourseId(orderedCourses[0].id);
+    }
+    if (!quickCourseId && orderedCourses[0]?.id) {
+      setQuickCourseId(orderedCourses[0].id);
+    }
+  }, [orderedCourses, aCourseId, quickCourseId]);
+
+  useEffect(() => {
+    if (teacherFilter !== 'all') {
+      setATeacherId(teacherFilter);
+    } else if (!aTeacherId && state.teachers[0]?.id) {
+      setATeacherId(state.teachers[0].id);
+    }
+  }, [teacherFilter, state.teachers, aTeacherId]);
+
+  const selectedTeacher = useMemo(
+    () => (teacherFilter === 'all' ? null : state.teachers.find((t) => t.id === teacherFilter) ?? null),
+    [teacherFilter, state.teachers]
+  );
+
+  const subjectsForQuickCourse = useMemo(
+    () => state.subjects.filter((s) => s.courseId === quickCourseId),
+    [state.subjects, quickCourseId]
+  );
+
+  useEffect(() => {
+    if (subjectsForQuickCourse.length > 0) {
+      if (!subjectsForQuickCourse.some((s) => s.id === quickExistingSubId)) {
+        setQuickExistingSubId(subjectsForQuickCourse[0].id);
+      }
+    } else {
+      setQuickExistingSubId('');
+    }
+  }, [subjectsForQuickCourse, quickExistingSubId]);
+
+  const showFeedback = (text: string, type: 'success' | 'error' = 'success') => {
+    setStatusMessage({ type, text });
+    window.setTimeout(() => {
+      setStatusMessage((prev) => (prev?.text === text ? null : prev));
+    }, 6000);
+  };
+
+  const getEffectiveSubjectValues = (subId: string, baseTeacherId: string, baseHours: number) => {
+    const draft = pendingEdits[subId];
+    return {
+      teacherId: draft?.teacherId ?? baseTeacherId,
+      weeklyHours: draft?.weeklyHours ?? baseHours,
+      isDirty: Boolean(draft),
+    };
+  };
+
+  const filteredSubjects = useMemo(() => {
+    return state.subjects
+      .map((sub) => ({
+        sub,
+        course: state.courses.find((c) => c.id === sub.courseId),
+      }))
+      .filter(
+        (item): item is { sub: typeof item.sub; course: NonNullable<typeof item.course> } =>
+          Boolean(item.course)
+      )
+      .sort((a, b) => a.course.order - b.course.order)
+      .filter(({ course, sub }) => {
+        const effTeacherId = pendingEdits[sub.id]?.teacherId ?? sub.teacherId;
+        if (courseFilter !== 'all' && course.id !== courseFilter) return false;
+        if (teacherFilter !== 'all' && effTeacherId !== teacherFilter) return false;
+        return true;
+      });
+  }, [state.subjects, state.courses, courseFilter, teacherFilter, pendingEdits]);
+
+  const pendingCount = Object.keys(pendingEdits).length;
+
+  const updateRowDraft = (
+    subId: string,
+    baseTeacherId: string,
+    baseHours: number,
+    patch: Partial<{ teacherId: string; weeklyHours: number }>
+  ) => {
+    setPendingEdits((prev) => {
+      const current = prev[subId] ?? { teacherId: baseTeacherId, weeklyHours: baseHours };
+      const next = { ...current, ...patch };
+      if (next.teacherId === baseTeacherId && next.weeklyHours === baseHours) {
+        const copy = { ...prev };
+        delete copy[subId];
+        return copy;
+      }
+      return { ...prev, [subId]: next };
     });
+  };
+
+  const handleSaveWorkload = () => {
+    if (pendingCount > 0) {
+      let savedCount = 0;
+      for (const [subId, draft] of Object.entries(pendingEdits)) {
+        assignSubjectTeacher(subId, draft.teacherId, draft.weeklyHours);
+        savedCount += 1;
+      }
+      setPendingEdits({});
+      showFeedback(
+        `Carga horaria guardada y sincronizada (${savedCount} asignación${savedCount === 1 ? '' : 'es'} actualizada${savedCount === 1 ? '' : 's'}).`
+      );
+      return;
+    }
+
+    if (selectedTeacher) {
+      const teacherSubs = state.subjects
+        .filter((s) => s.teacherId === selectedTeacher.id)
+        .map((s) => ({ subjectId: s.id, weeklyHours: s.weeklyHours }));
+      saveTeacherWorkload(selectedTeacher.id, teacherSubs);
+      showFeedback(
+        `Carga horaria de ${selectedTeacher.fullName} verificada y guardada (${teacherSubs.length} cursos).`
+      );
+      return;
+    }
+
+    showFeedback('Toda la carga horaria ya se encuentra guardada y sincronizada.');
+  };
 
   const handleRegenerateAll = () => {
+    if (pendingCount > 0) {
+      for (const [subId, draft] of Object.entries(pendingEdits)) {
+        assignSubjectTeacher(subId, draft.teacherId, draft.weeklyHours);
+      }
+      setPendingEdits({});
+    }
     for (const c of orderedCourses) {
       regenerateCourseSchedule(c.id);
     }
-    setStatusMessage(
+    showFeedback(
       'Horarios regenerados para todos los cursos (1.º EGB a 3.º BGU) conforme a la carga horaria actualizada.'
     );
-    setTimeout(() => setStatusMessage(null), 5000);
   };
 
-  const handleAddTeacher = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^\d{10}$/.test(tCedula.trim()) || !tName.trim()) return;
-    addTeacher({
-      cedula: tCedula.trim(),
-      password: tCedula.trim(),
-      fullName: tName.trim(),
-      title: 'Docente de Planta',
-      specialty: tSpecialty.trim() || 'Educación General',
-      roles: ['docente'],
-    });
+  const openCreateTeacherForm = () => {
+    setEditingTeacherId(null);
     setTCedula('');
     setTName('');
+    setTTitle('Docente de Planta');
     setTSpecialty('');
-    setShowAddTeacher(false);
-    setStatusMessage('Nuevo docente registrado. Ya puedes asignarle cursos y carga horaria.');
+    setTRoles(['docente']);
+    setTTutorCourseId('');
+    setShowTeacherForm(true);
+    setShowCsvPanel(false);
+  };
+
+  const openEditTeacherForm = (teacher: TeacherProfile) => {
+    setEditingTeacherId(teacher.id);
+    setTCedula(teacher.cedula);
+    setTName(teacher.fullName);
+    setTTitle(teacher.title || 'Docente de Planta');
+    setTSpecialty(teacher.specialty || '');
+    setTRoles(teacher.roles.length > 0 ? teacher.roles : ['docente']);
+    setTTutorCourseId(teacher.tutorCourseId ?? '');
+    setShowTeacherForm(true);
+    setShowCsvPanel(false);
+  };
+
+  const toggleRoleInForm = (role: UserRole) => {
+    setTRoles((prev) => {
+      if (prev.includes(role)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((r) => r !== role);
+      }
+      return [...prev, role];
+    });
+  };
+
+  const handleSaveTeacherForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCedula = tCedula.trim();
+    const cleanName = tName.trim();
+    if (!/^\d{10}$/.test(cleanCedula)) {
+      showFeedback('La cédula debe contener exactamente 10 dígitos numéricos.', 'error');
+      return;
+    }
+    if (cleanName.length < 2) {
+      showFeedback('Ingresa el nombre completo del docente o autoridad.', 'error');
+      return;
+    }
+
+    const finalRoles: UserRole[] = tRoles.length > 0 ? tRoles : ['docente'];
+    const finalTutorCourse = finalRoles.includes('tutor') && tTutorCourseId ? tTutorCourseId : undefined;
+
+    if (editingTeacherId) {
+      const existing = state.teachers.find((t) => t.id === editingTeacherId);
+      if (!existing) return;
+      updateTeacher({
+        ...existing,
+        fullName: cleanName,
+        title: tTitle.trim() || 'Docente de Planta',
+        specialty: tSpecialty.trim() || 'Educación General',
+        roles: finalRoles,
+        tutorCourseId: finalTutorCourse,
+      });
+      setShowTeacherForm(false);
+      setEditingTeacherId(null);
+      showFeedback(`Ficha y roles de ${cleanName} actualizados correctamente.`);
+      return;
+    }
+
+    if (state.teachers.some((t) => t.cedula === cleanCedula)) {
+      showFeedback(`Ya existe un registro con la cédula ${cleanCedula}. Selecciónalo para editarlo.`, 'error');
+      return;
+    }
+
+    addTeacher({
+      cedula: cleanCedula,
+      password: cleanCedula,
+      fullName: cleanName,
+      title: tTitle.trim() || 'Docente de Planta',
+      specialty: tSpecialty.trim() || 'Educación General',
+      roles: finalRoles,
+      tutorCourseId: finalTutorCourse,
+    });
+
+    setShowTeacherForm(false);
+    setTCedula('');
+    setTName('');
+    setTTitle('Docente de Planta');
+    setTSpecialty('');
+    setTRoles(['docente']);
+    setTTutorCourseId('');
+    showFeedback(
+      `${cleanName} registrado correctamente. Selecciónalo en el resumen para asignar su carga horaria.`
+    );
   };
 
   const handleAddAssignment = (e: React.FormEvent) => {
     e.preventDefault();
     const teacher = state.teachers.find((t) => t.id === aTeacherId);
-    if (!teacher || !aSubName.trim() || !aCourseId) return;
-    const lower = aSubName.toLowerCase();
-    const illustrationType: SubjectIllustrationType = lower.includes('comput')
-      ? 'computacion'
-      : lower.includes('robot') || lower.includes('mecatr')
-        ? 'robotica'
-        : lower.includes('mat')
-          ? 'matematica'
-          : lower.includes('leng')
-            ? 'lengua'
-            : lower.includes('cienc') || lower.includes('fis') || lower.includes('quim')
-              ? 'ciencias'
-              : 'general';
+    if (!teacher || !aSubName.trim() || !aCourseId) {
+      showFeedback('Selecciona un curso, docente y escribe el nombre de la asignatura.', 'error');
+      return;
+    }
 
+    const hours = Math.max(1, Math.min(20, Number(aHours) || 2));
     addSubject({
       courseId: aCourseId,
       name: aSubName.trim(),
       shortCode: aSubName.trim().slice(0, 4).toUpperCase(),
       teacherId: teacher.id,
       teacherName: teacher.fullName,
-      weeklyHours: Math.max(1, Math.min(10, Number(aHours) || 2)),
+      weeklyHours: hours,
       accentColor: '#1d4ed8',
-      illustrationType,
+      illustrationType: inferIllustration(aSubName),
     });
+
     setASubName('');
     setShowAddAssignment(false);
-    setStatusMessage(`Asignatura "${aSubName.trim()}" asignada a ${teacher.fullName}.`);
+    setCourseFilter('all');
+    setTeacherFilter(teacher.id);
+    showFeedback(`Asignatura "${aSubName.trim()}" (${hours} h/sem) guardada para ${teacher.fullName}.`);
+  };
+
+  const handleQuickAssignToSelectedTeacher = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTeacher) return;
+
+    const parsedHours = Math.max(1, Math.min(20, parseInt(quickHours, 10) || 2));
+
+    if (quickMode === 'existing') {
+      const targetSub = state.subjects.find((s) => s.id === quickExistingSubId);
+      if (!targetSub) {
+        showFeedback('Selecciona una asignatura existente para reasignar.', 'error');
+        return;
+      }
+      assignSubjectTeacher(targetSub.id, selectedTeacher.id, parsedHours);
+      setCourseFilter('all');
+      showFeedback(
+        `Asignatura "${targetSub.name}" asignada a ${selectedTeacher.fullName} (${parsedHours} h/sem) y guardada.`
+      );
+      return;
+    }
+
+    if (quickNewSubName.trim().length < 2 || !quickCourseId) {
+      showFeedback('Ingresa el nombre de la asignatura (mínimo 2 letras) y selecciona el curso.', 'error');
+      return;
+    }
+
+    const subTitle = quickNewSubName.trim();
+    saveTeacherWorkload(selectedTeacher.id, [], {
+      courseId: quickCourseId,
+      name: subTitle,
+      shortCode: subTitle.slice(0, 4).toUpperCase(),
+      weeklyHours: parsedHours,
+      accentColor: '#1d4ed8',
+      illustrationType: inferIllustration(subTitle),
+    });
+    setQuickNewSubName('');
+    setCourseFilter('all');
+    showFeedback(
+      `Materia "${subTitle}" (${parsedHours} h/sem) agregada y guardada en la carga horaria de ${selectedTeacher.fullName}.`
+    );
+  };
+
+  const handleDownloadCsvTemplate = () => {
+    const csvContent = generateTeachersCsvTemplate(orderedCourses);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'plantilla_docentes_roles.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCsvFileName(file.name);
+    const text = await file.text();
+    e.target.value = '';
+    const parsed = parseTeachersCsv(text, orderedCourses, state.teachers);
+    setCsvParsed(parsed);
+    if (parsed.rows.length === 0) {
+      showFeedback('El archivo CSV no contiene filas de datos válidas.', 'error');
+    }
+  };
+
+  const handleConfirmCsvImport = async () => {
+    if (!csvParsed) return;
+    const validRows = csvParsed.rows.filter((r) => r.action !== 'error');
+    if (validRows.length === 0) {
+      showFeedback('No hay filas válidas para importar. Corrige los errores del CSV.', 'error');
+      return;
+    }
+    setCsvImporting(true);
+    try {
+      const result = await bulkUpsertTeachers(
+        validRows.map((r) => ({
+          cedula: r.cedula,
+          password: r.password,
+          fullName: r.fullName,
+          title: r.title,
+          specialty: r.specialty,
+          roles: r.roles,
+          tutorCourseId: r.tutorCourseId,
+        }))
+      );
+      setCsvParsed(null);
+      setCsvFileName('');
+      setShowCsvPanel(false);
+      showFeedback(
+        `Importación CSV completada: ${result.createdCount} nuevo${result.createdCount === 1 ? '' : 's'} y ${result.updatedCount} actualizado${result.updatedCount === 1 ? '' : 's'}.`
+      );
+    } finally {
+      setCsvImporting(false);
+    }
   };
 
   return (
@@ -186,38 +575,79 @@ export const CoordinatorWorkload: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Coordinación Académica · Gestión de Distributivo Docente
+            Coordinación Académica y Secretaría · Gestión de Distributivo Institucional
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 mt-1">
-            Asignación de Carga Horaria y Cursos
+            Asignación de Carga Horaria y Personal
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Iniciando con tus asignaturas base (Computación y Robótica). Usa «Nuevo Docente»
-            y «Asignar Materia» conforme vayas escalando la institución.
+            Registra docentes, tutores, rector, inspectores, DECE o secretaría de forma individual o
+            mediante CSV, y asigna su carga horaria por curso.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowAddTeacher((v) => !v)}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap"
+            onClick={() => (showTeacherForm ? setShowTeacherForm(false) : openCreateTeacherForm())}
+            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
             <UserPlus className="w-4 h-4" />
-            <span>Nuevo Docente</span>
+            <span>Nuevo Docente / Rol</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowCsvPanel((v) => !v);
+              setShowTeacherForm(false);
+            }}
+            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Importar CSV</span>
           </button>
           <button
             type="button"
             onClick={() => setShowAddAssignment((v) => !v)}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap"
+            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
             <BookPlus className="w-4 h-4" />
             <span>Asignar Materia</span>
           </button>
           <button
             type="button"
+            onClick={handleSaveWorkload}
+            className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              pendingCount > 0
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-slate-900 text-white hover:bg-slate-800'
+            }`}
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {pendingCount > 0
+                ? `Guardar Carga Horaria (${pendingCount})`
+                : 'Guardar Carga Horaria'}
+            </span>
+          </button>
+          {showMieeAccess && (
+            <button
+              type="button"
+              onClick={() => setShowMieePanel((v) => !v)}
+              className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                showMieePanel
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Scale className="w-4 h-4" />
+              <span>Configuración MIEE</span>
+            </button>
+          )}
+          <button
+            type="button"
             onClick={handleRegenerateAll}
-            className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap"
+            className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-4 h-4" />
             <span>Sincronizar Horarios</span>
@@ -225,68 +655,353 @@ export const CoordinatorWorkload: React.FC = () => {
         </div>
       </div>
 
+      {showMieeAccess && showMieePanel && (
+        <MieeConfigPanel activeRole={activeRole} actorName={actorName} />
+      )}
+
       {statusMessage && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-medium text-emerald-900 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span>{statusMessage}</span>
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusMessage.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {statusMessage.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            )}
+            <span>{statusMessage.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusMessage(null)}
+            className="text-slate-500 hover:text-slate-800"
+            aria-label="Cerrar notificación"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
-      {showAddTeacher && (
+      {/* CSV Bulk Import Panel */}
+      {showCsvPanel && (
+        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Carga Masiva de Personal mediante Archivo CSV
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Columnas admitidas:{' '}
+                <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
+                  cedula, nombres, titulo, especialidad, roles, curso_tutor, clave
+                </code>
+                . Roles múltiples separados por <code className="font-mono">;</code> (ej:{' '}
+                <code className="font-mono">rector;docente</code>,{' '}
+                <code className="font-mono">inspector;docente</code>,{' '}
+                <code className="font-mono">dece;docente</code>,{' '}
+                <code className="font-mono">tutor;docente</code>,{' '}
+                <code className="font-mono">secretaria</code>).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDownloadCsvTemplate}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Descargar Plantilla CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => csvFileInputRef.current?.click()}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Seleccionar Archivo CSV</span>
+              </button>
+              <input
+                ref={csvFileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleCsvFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCsvPanel(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700"
+                aria-label="Cerrar panel CSV"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {csvParsed && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                  <span className="font-medium text-slate-700">Archivo: {csvFileName}</span>
+                  <span className="text-slate-600">Total filas: {csvParsed.summary.total}</span>
+                  <span className="font-medium text-emerald-700">
+                    Nuevos: {csvParsed.summary.toCreate}
+                  </span>
+                  <span className="font-medium text-blue-700">
+                    Actualizaciones: {csvParsed.summary.toUpdate}
+                  </span>
+                  {csvParsed.summary.errors > 0 && (
+                    <span className="font-semibold text-rose-700">
+                      Con errores: {csvParsed.summary.errors}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCsvParsed(null);
+                      setCsvFileName('');
+                    }}
+                    className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-900"
+                  >
+                    Limpiar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={csvImporting || csvParsed.summary.valid === 0}
+                    onClick={handleConfirmCsvImport}
+                    className="px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {csvImporting
+                      ? 'Importando...'
+                      : `Confirmar Importación (${csvParsed.summary.valid} válidos)`}
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto max-h-72 border border-slate-200 rounded-lg">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-medium sticky top-0">
+                    <tr>
+                      <th className="py-2 px-3">Fila</th>
+                      <th className="py-2 px-3">Estado</th>
+                      <th className="py-2 px-3">Cédula</th>
+                      <th className="py-2 px-3">Nombres</th>
+                      <th className="py-2 px-3">Especialidad</th>
+                      <th className="py-2 px-3">Roles</th>
+                      <th className="py-2 px-3">Tutoría</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {csvParsed.rows.map((row) => (
+                      <tr
+                        key={`${row.rowNumber}-${row.cedula}`}
+                        className={row.action === 'error' ? 'bg-rose-50/50' : 'bg-white'}
+                      >
+                        <td className="py-2 px-3 font-mono tabular-nums text-slate-500">
+                          {row.rowNumber}
+                        </td>
+                        <td className="py-2 px-3">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded font-medium ${
+                              row.action === 'create'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : row.action === 'update'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {row.action === 'create'
+                              ? 'Nuevo'
+                              : row.action === 'update'
+                                ? 'Actualizar'
+                                : 'Error'}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-mono tabular-nums text-slate-700">
+                          {row.cedula || '—'}
+                        </td>
+                        <td className="py-2 px-3 font-medium text-slate-900">
+                          <div>{row.fullName || '—'}</div>
+                          {row.errors.length > 0 && (
+                            <div className="text-[11px] text-rose-700 mt-0.5">
+                              {row.errors.join(' ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600">{row.specialty}</td>
+                        <td className="py-2 px-3">
+                          <div className="flex flex-wrap gap-1">
+                            {row.roles.map((r) => (
+                              <span
+                                key={r}
+                                className="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px]"
+                              >
+                                {USER_ROLE_LABELS[r]}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-slate-600">
+                          {row.tutorCourseLabel ?? '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Create / Edit Teacher & Institutional Roles Form */}
+      {showTeacherForm && (
         <form
-          onSubmit={handleAddTeacher}
-          className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-4 items-end"
+          onSubmit={handleSaveTeacherForm}
+          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
         >
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Cédula (10 dígitos)
-            </label>
-            <input
-              type="text"
-              maxLength={10}
-              required
-              value={tCedula}
-              onChange={(e) => setTCedula(e.target.value.replace(/\D/g, ''))}
-              placeholder="0601234567"
-              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-            />
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              {editingTeacherId ? 'Editar Perfil y Roles Institucionales' : 'Registrar Nuevo Docente o Autoridad'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setShowTeacherForm(false);
+                setEditingTeacherId(null);
+              }}
+              className="text-slate-400 hover:text-slate-700"
+              aria-label="Cerrar formulario docente"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Nombre del Docente
-            </label>
-            <input
-              type="text"
-              required
-              value={tName}
-              onChange={(e) => setTName(e.target.value)}
-              placeholder="Lic. Patricia Cevallos"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-            />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Cédula (10 dígitos)
+              </label>
+              <input
+                type="text"
+                maxLength={10}
+                required
+                disabled={Boolean(editingTeacherId)}
+                value={tCedula}
+                onChange={(e) => setTCedula(e.target.value.replace(/\D/g, ''))}
+                placeholder="0601234567"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg disabled:bg-slate-100 disabled:text-slate-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Nombres y Apellidos
+              </label>
+              <input
+                type="text"
+                required
+                value={tName}
+                onChange={(e) => setTName(e.target.value)}
+                placeholder="Lic. Patricia Cevallos"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Título Profesional
+              </label>
+              <input
+                type="text"
+                value={tTitle}
+                onChange={(e) => setTTitle(e.target.value)}
+                placeholder="Licenciado / Ingeniero / Magíster"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Especialidad / Área
+              </label>
+              <input
+                type="text"
+                value={tSpecialty}
+                onChange={(e) => setTSpecialty(e.target.value)}
+                placeholder="Matemática / Inglés / Gestión"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Especialidad
-            </label>
-            <input
-              type="text"
-              value={tSpecialty}
-              onChange={(e) => setTSpecialty(e.target.value)}
-              placeholder="Inglés / Educación Física"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-            />
+
+          <div className="space-y-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-slate-700">
+                Roles Institucionales (puedes combinar autoridad o apoyo con Docencia)
+              </label>
+              <span className="text-[11px] text-slate-500">
+                Rector, Inspector, DECE, Tutor y Secretaría también pueden dictar clases asignadas.
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {ALL_USER_ROLES.map((role) => {
+                const active = tRoles.includes(role);
+                return (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => toggleRoleInForm(role)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {USER_ROLE_LABELS[role]}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
+
+          {tRoles.includes('tutor') && (
+            <div className="max-w-sm">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Curso Asignado como Tutor (opcional)
+              </label>
+              <select
+                value={tTutorCourseId}
+                onChange={(e) => setTTutorCourseId(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="">Sin curso específico asignado</option>
+                {orderedCourses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.shortName})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 pt-2">
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
-              Guardar Docente
+              {editingTeacherId ? 'Guardar Cambios de Ficha' : 'Guardar Docente'}
             </button>
             <button
               type="button"
-              onClick={() => setShowAddTeacher(false)}
-              className="px-3 py-2 text-xs text-slate-600"
+              onClick={() => {
+                setShowTeacherForm(false);
+                setEditingTeacherId(null);
+              }}
+              className="px-3 py-2 text-xs text-slate-600 hover:text-slate-900"
             >
               Cancelar
             </button>
@@ -294,6 +1009,7 @@ export const CoordinatorWorkload: React.FC = () => {
         </form>
       )}
 
+      {/* Top Quick Subject Assignment Form */}
       {showAddAssignment && (
         <form
           onSubmit={handleAddAssignment}
@@ -314,21 +1030,22 @@ export const CoordinatorWorkload: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Asignatura
-            </label>
-            <input
-              type="text"
-              required
+            <label className="block text-xs font-medium text-slate-700 mb-1">Asignatura</label>
+            <select
               value={aSubName}
               onChange={(e) => setASubName(e.target.value)}
-              placeholder="Ej. Robótica Avanzada"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-            />
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+            >
+              {STANDARD_SUBJECTS.map((subj) => (
+                <option key={subj} value={subj}>
+                  {subj}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Docente Asignado
+              Docente / Autoridad
             </label>
             <select
               value={aTeacherId}
@@ -343,9 +1060,7 @@ export const CoordinatorWorkload: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Horas / Semana
-            </label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Horas / Semana</label>
             <input
               type="text"
               inputMode="numeric"
@@ -355,7 +1070,7 @@ export const CoordinatorWorkload: React.FC = () => {
               onChange={(e) => setAHours(e.target.value.replace(/\D/g, ''))}
               onBlur={() => {
                 const parsed = parseInt(aHours, 10);
-                setAHours(String(Number.isNaN(parsed) ? 2 : Math.max(1, Math.min(10, parsed))));
+                setAHours(String(Number.isNaN(parsed) ? 2 : Math.max(1, Math.min(20, parsed))));
               }}
               className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg tabular-nums"
             />
@@ -363,9 +1078,9 @@ export const CoordinatorWorkload: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
-              Asignar
+              Asignar y Guardar
             </button>
             <button
               type="button"
@@ -380,20 +1095,42 @@ export const CoordinatorWorkload: React.FC = () => {
 
       {/* Teacher Summary Cards */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-900">
-          Resumen de Carga Horaria por Docente
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Resumen de Carga Horaria por Docente y Autoridad ({state.teachers.length})
+          </h2>
+          {teacherFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setTeacherFilter('all')}
+              className="text-xs font-medium text-blue-700 hover:text-blue-800"
+            >
+              Ver todos los docentes
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
           {state.teachers.map((tch) => {
-            const subs = state.subjects.filter((s) => s.teacherId === tch.id);
-            const totalHours = subs.reduce((acc, s) => acc + s.weeklyHours, 0);
+            const subs = state.subjects.filter((s) => {
+              const effTeacherId = pendingEdits[s.id]?.teacherId ?? s.teacherId;
+              return effTeacherId === tch.id;
+            });
+            const totalHours = subs.reduce(
+              (acc, s) => acc + (pendingEdits[s.id]?.weeklyHours ?? s.weeklyHours),
+              0
+            );
             const isSelected = teacherFilter === tch.id;
+            const tutorCourse = tch.tutorCourseId
+              ? state.courses.find((c) => c.id === tch.tutorCourseId)
+              : undefined;
+
             return (
               <button
                 key={tch.id}
                 type="button"
                 onClick={() => setTeacherFilter(isSelected ? 'all' : tch.id)}
-                className={`text-left p-3.5 rounded-lg border transition-colors space-y-1 ${
+                className={`text-left p-3.5 rounded-lg border transition-colors space-y-1.5 ${
                   isSelected
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-slate-50/70 text-slate-900 border-slate-200 hover:bg-slate-100'
@@ -407,6 +1144,31 @@ export const CoordinatorWorkload: React.FC = () => {
                 >
                   C.I. {tch.cedula}
                 </div>
+                <div className="flex flex-wrap gap-1">
+                  {tch.roles.slice(0, 3).map((r) => (
+                    <span
+                      key={r}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                        isSelected
+                          ? 'bg-slate-800 text-slate-200'
+                          : 'bg-white border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {USER_ROLE_LABELS[r]}
+                    </span>
+                  ))}
+                  {tutorCourse && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                        isSelected
+                          ? 'bg-blue-800 text-blue-100'
+                          : 'bg-blue-50 text-blue-800 border border-blue-200'
+                      }`}
+                    >
+                      Tutor: {tutorCourse.shortName}
+                    </span>
+                  )}
+                </div>
                 <div className="pt-1 flex items-center justify-between text-xs tabular-nums">
                   <span className={isSelected ? 'text-slate-300' : 'text-slate-600'}>
                     {subs.length} cursos
@@ -419,11 +1181,198 @@ export const CoordinatorWorkload: React.FC = () => {
         </div>
       </section>
 
+      {/* Selected Teacher Quick Workbench */}
+      {selectedTeacher && (
+        <section className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-slate-900">
+                  {selectedTeacher.fullName}
+                </h2>
+                {selectedTeacher.roles.map((r) => (
+                  <span
+                    key={r}
+                    className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-medium text-slate-700"
+                  >
+                    {USER_ROLE_LABELS[r]}
+                  </span>
+                ))}
+              </div>
+              <p className="text-xs text-slate-600 font-mono tabular-nums">
+                C.I. {selectedTeacher.cedula} · {selectedTeacher.title} ·{' '}
+                {selectedTeacher.specialty}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openEditTeacherForm(selectedTeacher)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Editar Roles / Ficha</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveWorkload}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Guardar Carga Horaria</span>
+              </button>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleQuickAssignToSelectedTeacher}
+            className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-800">
+                Agregar o Reasignar Curso y Materia a {selectedTeacher.fullName}
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('new')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    quickMode === 'new' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Nueva Asignatura en Curso
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('existing')}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    quickMode === 'existing'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Reasignar Materia Existente
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Curso</label>
+                <select
+                  value={quickCourseId}
+                  onChange={(e) => setQuickCourseId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {orderedCourses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {quickMode === 'new' ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nombre de la Asignatura
+                  </label>
+                  <select
+                    value={quickNewSubName}
+                    onChange={(e) => setQuickNewSubName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {STANDARD_SUBJECTS.map((subj) => (
+                      <option key={subj} value={subj}>
+                        {subj}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Materia del Curso
+                  </label>
+                  <select
+                    value={quickExistingSubId}
+                    onChange={(e) => setQuickExistingSubId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {subjectsForQuickCourse.length === 0 ? (
+                      <option value="">Sin materias en este curso aún</option>
+                    ) : (
+                      subjectsForQuickCourse.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} (Actual: {s.teacherName})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Horas / Semana
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  value={quickHours}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setQuickHours(e.target.value.replace(/\D/g, ''))}
+                  onBlur={() => {
+                    const parsed = parseInt(quickHours, 10);
+                    setQuickHours(
+                      String(Number.isNaN(parsed) ? 2 : Math.max(1, Math.min(20, parsed)))
+                    );
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  disabled={quickMode === 'existing' && subjectsForQuickCourse.length === 0}
+                  className="w-full px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {quickMode === 'new' ? 'Agregar y Guardar' : 'Reasignar y Guardar'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
       {/* Distributivo Table */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60">
-          <div className="text-sm font-semibold text-slate-900">
-            Distributivo Completo ({filteredSubjects.length} asignaciones)
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-sm font-semibold text-slate-900">
+              Distributivo Completo ({filteredSubjects.length} asignaciones)
+            </div>
+            {pendingCount > 0 && (
+              <div className="inline-flex items-center gap-2 text-xs bg-amber-50 text-amber-900 border border-amber-200 px-2.5 py-1 rounded-md">
+                <span>{pendingCount} cambio(s) sin guardar</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingEdits({})}
+                  className="text-amber-800 underline hover:text-amber-950"
+                >
+                  Descartar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveWorkload}
+                  className="px-2 py-0.5 bg-emerald-600 text-white rounded font-medium hover:bg-emerald-700"
+                >
+                  Guardar ahora
+                </button>
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <select
@@ -459,44 +1408,130 @@ export const CoordinatorWorkload: React.FC = () => {
               <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
                 <th className="py-2.5 px-4">Curso / Nivel</th>
                 <th className="py-2.5 px-4">Asignatura</th>
-                <th className="py-2.5 px-4">Docente Asignado</th>
+                <th className="py-2.5 px-4">Docente / Autoridad Asignada</th>
                 <th className="py-2.5 px-4 text-right">Horas / Semana</th>
+                <th className="py-2.5 px-4 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filteredSubjects.map(({ sub, course }) => (
-                <tr key={sub.id} className="hover:bg-slate-50/60">
-                  <td className="py-2.5 px-4">
-                    <div className="font-medium text-slate-900">{course.name}</div>
-                    <div className="text-xs text-slate-500">{course.level}</div>
-                  </td>
-                  <td className="py-2.5 px-4">
-                    <div className="font-medium text-slate-900">{sub.name}</div>
-                    <div className="text-xs font-mono text-slate-400">{sub.shortCode}</div>
-                  </td>
-                  <td className="py-2.5 px-4">
-                    <select
-                      value={sub.teacherId}
-                      onChange={(e) => assignSubjectTeacher(sub.id, e.target.value)}
-                      className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    >
-                      {state.teachers.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.fullName} ({t.cedula})
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-2.5 px-4 text-right">
-                    <WeeklyHoursControl
-                      value={sub.weeklyHours}
-                      onChange={(nextHours) =>
-                        assignSubjectTeacher(sub.id, sub.teacherId, nextHours)
-                      }
-                    />
+              {filteredSubjects.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-10 px-6 text-center">
+                    <p className="text-sm font-medium text-slate-800">
+                      No hay asignaciones mostradas para el filtro actual.
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {selectedTeacher
+                        ? `${selectedTeacher.fullName} aún no tiene materias asignadas${courseFilter !== 'all' ? ' en el curso filtrado' : ''}. Usa el formulario superior para asignarle una asignatura o limpia el filtro de curso.`
+                        : 'Cambia el filtro de curso/docente o agrega una nueva asignatura.'}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                      {courseFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setCourseFilter('all')}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                        >
+                          Mostrar todos los cursos
+                        </button>
+                      )}
+                      {teacherFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setTeacherFilter('all')}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                        >
+                          Ver todos los docentes
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredSubjects.map(({ sub, course }) => {
+                  const eff = getEffectiveSubjectValues(sub.id, sub.teacherId, sub.weeklyHours);
+                  return (
+                    <tr
+                      key={sub.id}
+                      className={eff.isDirty ? 'bg-amber-50/40' : 'hover:bg-slate-50/60'}
+                    >
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-slate-900">{course.name}</div>
+                        <div className="text-xs text-slate-500">{course.level}</div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-slate-900">{sub.name}</div>
+                        <div className="text-xs font-mono text-slate-400">{sub.shortCode}</div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <select
+                          value={eff.teacherId}
+                          onChange={(e) =>
+                            updateRowDraft(sub.id, sub.teacherId, sub.weeklyHours, {
+                              teacherId: e.target.value,
+                            })
+                          }
+                          className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          {state.teachers.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.fullName} ({t.cedula})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <WeeklyHoursControl
+                          value={eff.weeklyHours}
+                          onChange={(nextHours) =>
+                            updateRowDraft(sub.id, sub.teacherId, sub.weeklyHours, {
+                              weeklyHours: nextHours,
+                            })
+                          }
+                        />
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {eff.isDirty && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                assignSubjectTeacher(sub.id, eff.teacherId, eff.weeklyHours);
+                                setPendingEdits((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[sub.id];
+                                  return copy;
+                                });
+                                showFeedback(`Asignatura "${sub.name}" actualizada y guardada.`);
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                            >
+                              Guardar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              removeSubjectAssignment(sub.id);
+                              setPendingEdits((prev) => {
+                                const copy = { ...prev };
+                                delete copy[sub.id];
+                                return copy;
+                              });
+                              showFeedback(`Asignatura "${sub.name}" eliminada del distributivo.`);
+                            }}
+                            title="Eliminar asignatura del distributivo"
+                            aria-label={`Eliminar ${sub.name}`}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
