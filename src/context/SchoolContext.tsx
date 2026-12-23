@@ -22,6 +22,8 @@ import {
   Course,
   DayOfWeek,
   EarlyAlertCase,
+  EarlyAlertDigitalSignature,
+  EarlyAlertNotificationLog,
   EvaluationModel,
   GradeEntry,
   LawPresetId,
@@ -55,6 +57,57 @@ function cleanStr(val: string | undefined, maxLen: number, fallback = ''): strin
   return s.slice(0, maxLen);
 }
 
+const WEEKDAYS_ES = [
+  'Domingo',
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+];
+
+function formatEcuadorTimestamp(dateObj: Date = new Date()): {
+  dayOfWeek: string;
+  date: string;
+  time: string;
+  isoTimestamp: string;
+} {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dayOfWeek = WEEKDAYS_ES[dateObj.getDay()] ?? 'Lunes';
+  const date = `${pad(dateObj.getDate())}/${pad(dateObj.getMonth() + 1)}/${dateObj.getFullYear()}`;
+  const time = `${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}:${pad(dateObj.getSeconds())}`;
+  return {
+    dayOfWeek,
+    date,
+    time,
+    isoTimestamp: dateObj.toISOString(),
+  };
+}
+
+async function computeSha256Hex(payload: string): Promise<string> {
+  try {
+    if (typeof window !== 'undefined' && window.crypto?.subtle) {
+      const encoded = new TextEncoder().encode(payload);
+      const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+    }
+  } catch {
+    // fallback if crypto.subtle unavailable
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}A082EC2026`.toUpperCase();
+}
+
 function serializeEarlyAlert(alert: EarlyAlertCase): Record<string, unknown> {
   const safeDays = [0, 1, 2, 3, 4].map((idx) => Boolean(alert.attendanceDays?.[idx]));
   const safePlan = (alert.planItems ?? []).slice(0, 10).map((p) => ({
@@ -68,6 +121,38 @@ function serializeEarlyAlert(alert: EarlyAlertCase): Record<string, unknown> {
     actividad: cleanStr(p.actividad, 400),
     evidencia: cleanStr(p.evidencia, 300),
   }));
+
+  const safeLogs = Array.isArray(alert.notificationLogs)
+    ? alert.notificationLogs.slice(0, 30).map((log) => ({
+        id: cleanStr(log.id, 64, `nlog-${Date.now()}`),
+        recipient:
+          log.recipient === 'estudiante' || log.recipient === 'ambos'
+            ? log.recipient
+            : 'representante',
+        recipientLabel: cleanStr(log.recipientLabel, 120),
+        dayOfWeek: cleanStr(log.dayOfWeek, 20),
+        date: cleanStr(log.date, 24),
+        time: cleanStr(log.time, 20),
+        isoTimestamp: cleanStr(log.isoTimestamp, 40),
+        channel: cleanStr(log.channel, 100),
+        detail: cleanStr(log.detail, 260),
+        actorName: cleanStr(log.actorName, 120),
+      }))
+    : undefined;
+
+  const safeSig = alert.digitalSignature
+    ? {
+        signerName: cleanStr(alert.digitalSignature.signerName, 140),
+        signerCedula: cleanStr(alert.digitalSignature.signerCedula, 20),
+        signerRole: cleanStr(alert.digitalSignature.signerRole, 100),
+        signedDayOfWeek: cleanStr(alert.digitalSignature.signedDayOfWeek, 20),
+        signedDate: cleanStr(alert.digitalSignature.signedDate, 24),
+        signedTime: cleanStr(alert.digitalSignature.signedTime, 20),
+        signedAtIso: cleanStr(alert.digitalSignature.signedAtIso, 40),
+        verificationCode: cleanStr(alert.digitalSignature.verificationCode, 80),
+        qrPayload: cleanStr(alert.digitalSignature.qrPayload, 600),
+      }
+    : undefined;
 
   const safeActivityId = alert.activityId ? normalizeSlotIdPart(alert.activityId) : '';
   return {
@@ -109,6 +194,8 @@ function serializeEarlyAlert(alert: EarlyAlertCase): Record<string, unknown> {
     directorArea: cleanStr(alert.directorArea, 120),
     authorityName: cleanStr(alert.authorityName, 120),
     consolidatedReport: cleanStr(alert.consolidatedReport, 2000),
+    ...(safeLogs ? { notificationLogs: safeLogs } : {}),
+    ...(safeSig ? { digitalSignature: safeSig } : {}),
     startDate: cleanStr(alert.startDate, 16),
     endDate: cleanStr(alert.endDate, 16),
   };
@@ -170,7 +257,18 @@ interface SchoolContextValue {
   approveJustification: (recordId: string) => void;
   upsertEarlyAlert: (alertCase: EarlyAlertCase) => void;
   deleteEarlyAlert: (alertId: string) => void;
+  notifyEarlyAlertRecipient: (
+    alertId: string,
+    recipient: 'estudiante' | 'representante' | 'ambos',
+    actorName?: string
+  ) => EarlyAlertNotificationLog | null;
   notifyGuardianEarlyAlert: (alertId: string) => void;
+  signEarlyAlertDigitally: (
+    alertId: string,
+    signerName: string,
+    signerCedula: string,
+    signerRole: string
+  ) => Promise<EarlyAlertDigitalSignature | null>;
   applyEarlyAlertScoreToGrade: (alertId: string) => void;
   clearSchedule: () => void;
   resetDemoData: () => void;
@@ -1634,35 +1732,81 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [commitLocal, firebaseUser]
   );
 
-  const notifyGuardianEarlyAlert = useCallback(
-    (alertId: string) => {
+  const notifyEarlyAlertRecipient = useCallback(
+    (
+      alertId: string,
+      recipient: 'estudiante' | 'representante' | 'ambos',
+      actorName = 'Docente Responsable'
+    ): EarlyAlertNotificationLog | null => {
+      const ts = formatEcuadorTimestamp(new Date());
+      const currentTarget = (stateRef.current.earlyAlerts ?? []).find((a) => a.id === alertId);
+      if (!currentTarget) return null;
+
+      const student = stateRef.current.students.find((s) => s.id === currentTarget.studentId);
+      const subject = stateRef.current.subjects.find((s) => s.id === currentTarget.subjectId);
+      const momentLabel =
+        currentTarget.moment === 'formativa_continua'
+          ? 'Durante trimestre (formativa)'
+          : 'Cierre / sumativa';
+
+      const recipientLabel =
+        recipient === 'estudiante'
+          ? `Estudiante: ${student?.fullName ?? 'Estudiante'}`
+          : recipient === 'representante'
+            ? `Representante: ${student?.guardianName ?? currentTarget.guardianNameCI}`
+            : `Estudiante y Representante (${student?.guardianName ?? 'PPFF'})`;
+
+      const channel =
+        recipient === 'estudiante'
+          ? 'Portal Estudiantil · Aula'
+          : recipient === 'representante'
+            ? 'App Familiar · Correo/WhatsApp'
+            : 'Portal Estudiantil + App Familiar';
+
+      const logEntry: EarlyAlertNotificationLog = {
+        id: `nlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        recipient,
+        recipientLabel,
+        dayOfWeek: ts.dayOfWeek,
+        date: ts.date,
+        time: ts.time,
+        isoTimestamp: ts.isoTimestamp,
+        channel,
+        detail: `${currentTarget.alertNumber} · ${subject?.name ?? 'Asignatura'} · Nota ${currentTarget.initialScore.toFixed(2)} (${momentLabel})`,
+        actorName: cleanStr(actorName, 120, 'Docente Responsable'),
+      };
+
       commitLocal((prev) => {
         const list = prev.earlyAlerts ?? [];
         const target = list.find((a) => a.id === alertId);
         if (!target) return prev;
 
-        const student = prev.students.find((s) => s.id === target.studentId);
-        const subject = prev.subjects.find((s) => s.id === target.subjectId);
+        const nextNotifStudent =
+          recipient === 'estudiante' || recipient === 'ambos' ? true : target.notifStudent;
+        const nextNotifGuardian =
+          recipient === 'representante' || recipient === 'ambos' ? true : target.notifGuardian;
+        const nextLogs = [logEntry, ...(target.notificationLogs ?? [])].slice(0, 30);
+
         const updatedCase: EarlyAlertCase = {
           ...target,
-          notifGuardian: true,
+          notifStudent: nextNotifStudent,
+          notifGuardian: nextNotifGuardian,
           ppffNotifFinal:
-            target.ppffNotifFinal === 'Pendiente' ? 'Sí · Notificado App Familiar' : target.ppffNotifFinal,
-          updatedAt: new Date().toISOString().slice(0, 10),
+            nextNotifGuardian
+              ? `Notificado ${ts.dayOfWeek} ${ts.date} ${ts.time}`
+              : target.ppffNotifFinal,
+          notificationLogs: nextLogs,
+          updatedAt: ts.isoTimestamp.slice(0, 10),
         };
 
         writeCloudDoc('earlyAlerts', updatedCase.id, serializeEarlyAlert(updatedCase));
 
-        const momentLabel =
-          target.moment === 'formativa_continua'
-            ? 'Durante trimestre (formativa)'
-            : 'Cierre / sumativa';
         const pushed = pushEvent(prev, {
           targetStudentId: target.studentId,
           courseId: target.courseId,
           category: 'alerta',
-          title: `Alerta Temprana RAT · ${subject?.name ?? 'Asignatura'}`,
-          detail: `${student?.fullName ?? 'Estudiante'} (${momentLabel}) · Nota ${target.initialScore.toFixed(2)}. Refuerzo pedagógico activado (Art. 10 AM 082-A).`,
+          title: `Notificación RAT (${recipientLabel.split(':')[0]}) · ${subject?.name ?? 'Asignatura'}`,
+          detail: `${ts.dayOfWeek} ${ts.date} a las ${ts.time} · ${student?.fullName ?? 'Estudiante'} · Nota ${target.initialScore.toFixed(2)} (${momentLabel}).`,
         });
 
         writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
@@ -1679,6 +1823,94 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           realtimeEvents: pushed.events,
         };
       });
+
+      return logEntry;
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const notifyGuardianEarlyAlert = useCallback(
+    (alertId: string) => {
+      notifyEarlyAlertRecipient(alertId, 'representante');
+    },
+    [notifyEarlyAlertRecipient]
+  );
+
+  const signEarlyAlertDigitally = useCallback(
+    async (
+      alertId: string,
+      signerName: string,
+      signerCedula: string,
+      signerRole: string
+    ): Promise<EarlyAlertDigitalSignature | null> => {
+      const target = (stateRef.current.earlyAlerts ?? []).find((a) => a.id === alertId);
+      if (!target) return null;
+
+      const ts = formatEcuadorTimestamp(new Date());
+      const student = stateRef.current.students.find((s) => s.id === target.studentId);
+      const subject = stateRef.current.subjects.find((s) => s.id === target.subjectId);
+      const cleanName = cleanStr(signerName, 140, 'Docente Responsable');
+      const cleanCedula = cleanStr(signerCedula, 20, '0000000000');
+      const cleanRole = cleanStr(signerRole, 100, 'Docente');
+
+      const canonical = [
+        'ANDES-COLLEGE-RAT',
+        target.alertNumber,
+        student?.code ?? target.studentId,
+        subject?.shortCode ?? target.subjectId,
+        cleanName,
+        cleanCedula,
+        ts.dayOfWeek,
+        ts.date,
+        ts.time,
+        ts.isoTimestamp,
+      ].join('|');
+
+      const shaHex = await computeSha256Hex(canonical);
+      const verificationCode = `RAT-${shaHex.slice(0, 8)}-${shaHex.slice(8, 16)}`;
+      const qrPayload = cleanStr(
+        [
+          'UE ANDES COLLEGE | ACTA RAT LEGAL',
+          `FOLIO: ${target.alertNumber}`,
+          `EST: ${student?.fullName ?? target.studentId}`,
+          `ASIG: ${subject?.name ?? target.subjectId}`,
+          `FIRMA: ${cleanName} (CI ${cleanCedula})`,
+          `CARGO: ${cleanRole}`,
+          `ACCION: ${ts.dayOfWeek} ${ts.date} ${ts.time}`,
+          `SELLO-SHA256: ${verificationCode}`,
+        ].join('\n'),
+        600
+      );
+
+      const signature: EarlyAlertDigitalSignature = {
+        signerName: cleanName,
+        signerCedula: cleanCedula,
+        signerRole: cleanRole,
+        signedDayOfWeek: ts.dayOfWeek,
+        signedDate: ts.date,
+        signedTime: ts.time,
+        signedAtIso: ts.isoTimestamp,
+        verificationCode,
+        qrPayload,
+      };
+
+      commitLocal((prev) => {
+        const list = prev.earlyAlerts ?? [];
+        const current = list.find((a) => a.id === alertId);
+        if (!current) return prev;
+        const updatedCase: EarlyAlertCase = {
+          ...current,
+          digitalSignature: signature,
+          updatedAt: ts.isoTimestamp.slice(0, 10),
+        };
+        writeCloudDoc('earlyAlerts', updatedCase.id, serializeEarlyAlert(updatedCase));
+        return {
+          ...prev,
+          earlyAlerts: list.map((a) => (a.id === alertId ? updatedCase : a)),
+        };
+      });
+
+      return signature;
     },
     [commitLocal, writeCloudDoc]
   );
@@ -1767,7 +1999,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         approveJustification,
         upsertEarlyAlert,
         deleteEarlyAlert,
+        notifyEarlyAlertRecipient,
         notifyGuardianEarlyAlert,
+        signEarlyAlertDigitally,
         applyEarlyAlertScoreToGrade,
         clearSchedule,
         resetDemoData,

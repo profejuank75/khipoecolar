@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LogOut,
+  PlayCircle,
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
@@ -28,6 +29,7 @@ import { MobileParentStudentApp } from './components/MobileParentStudentApp';
 import { LoginScreen } from './components/LoginScreen';
 import { TeacherCoursesView } from './components/TeacherCoursesView';
 import { CoordinatorWorkload } from './components/CoordinatorWorkload';
+import { RatVideoTutorial } from './components/RatVideoTutorial';
 import { KhipuLogo } from './components/KhipuLogo';
 import { Avatar } from './components/Avatar';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -200,6 +202,7 @@ const PlatformWorkspace: React.FC = () => {
           ['horarios', 'Horarios'],
           ['notas', 'Notas'],
           ['alertas', 'Alertas RAT'],
+          ['tutoriales', 'Tutoriales'],
           ['resumen', 'Resumen'],
         ]
       : [
@@ -209,6 +212,7 @@ const PlatformWorkspace: React.FC = () => {
           ['alertas', 'Alertas RAT'],
           ['asistencia', 'Asistencia'],
           ['horarios', 'Horarios'],
+          ['tutoriales', 'Tutoriales'],
         ];
 
   const sectionIcons: Record<PortalSection, React.ElementType> = {
@@ -221,18 +225,20 @@ const PlatformWorkspace: React.FC = () => {
     cursos: Users,
     resumen: LayoutGrid,
     alertas: ShieldAlert,
+    tutoriales: PlayCircle,
   };
 
   const mobileShortLabels: Record<PortalSection, string> = {
     mis_cursos: 'Cursos',
     actividades: 'Tareas',
     notas: 'Notas',
-    asistencia: 'Asistencia',
+    asistencia: 'Asist.',
     horarios: 'Horario',
     coordinacion: 'Carga',
     cursos: 'Cursos',
     resumen: 'Resumen',
     alertas: 'RAT',
+    tutoriales: 'Video',
   };
 
   return (
@@ -258,7 +264,7 @@ const PlatformWorkspace: React.FC = () => {
           {currentTeacher ? (
             <nav
               aria-label="Módulos principales"
-              className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
+              className="hidden md:flex items-center gap-5 text-sm font-medium text-slate-600"
             >
               {navItems.map(([key, label]) => {
                 const active = workspaceMode === 'portal' && section === key;
@@ -496,6 +502,13 @@ const PlatformWorkspace: React.FC = () => {
                 <EarlyAlertManager
                   initialPrefill={alertPrefill}
                   onConsumePrefill={() => setAlertPrefill(null)}
+                  currentTeacher={currentTeacher}
+                  onOpenTutorial={() => setSection('tutoriales')}
+                />
+              )}
+              {section === 'tutoriales' && (
+                <RatVideoTutorial
+                  onNavigateToSection={(target) => setSection(target)}
                 />
               )}
             </>
@@ -507,7 +520,7 @@ const PlatformWorkspace: React.FC = () => {
       {workspaceMode === 'portal' && currentTeacher && (
         <nav
           aria-label="Navegación móvil del portal"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-6 items-center px-1 pb-[env(safe-area-inset-bottom)]"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-7 items-center px-1 pb-[env(safe-area-inset-bottom)]"
         >
           {navItems.map(([key, label]) => {
             const Icon = sectionIcons[key];

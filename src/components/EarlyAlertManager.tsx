@@ -1,18 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   AlertTriangle,
   BookOpen,
   CalendarCheck,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Download,
+  FileCheck2,
+  FileDown,
   FileText,
   Filter,
+  PlayCircle,
   Plus,
   Printer,
+  QrCode,
   Send,
   ShieldAlert,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
@@ -37,18 +44,22 @@ import {
   EarlyAlertPlanItem,
   EarlyAlertPrefill,
   SkillBankItem,
+  TeacherProfile,
 } from '../types/education';
 import {
   computeEarlyAlertFinalScore,
   normalizeSlotIdPart,
   truncateToTwoDecimals,
 } from '../utils/evaluation';
+import { generateRatOfficialPdf } from '../utils/ratPdfGenerator';
 
 const SKILL_BANK_STORAGE_KEY = 'khipuescolar_rat_skill_bank_v1';
 
 interface EarlyAlertManagerProps {
   initialPrefill?: EarlyAlertPrefill | null;
   onConsumePrefill?: () => void;
+  currentTeacher?: TeacherProfile | null;
+  onOpenTutorial?: () => void;
 }
 
 type RatTab = 'nomina' | 'notificaciones' | 'plan' | 'asistencia' | 'informe';
@@ -127,12 +138,15 @@ function createConsolidatedDraft(
 export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   initialPrefill,
   onConsumePrefill,
+  currentTeacher,
+  onOpenTutorial,
 }) => {
   const {
     state,
     upsertEarlyAlert,
     deleteEarlyAlert,
-    notifyGuardianEarlyAlert,
+    notifyEarlyAlertRecipient,
+    signEarlyAlertDigitally,
     applyEarlyAlertScoreToGrade,
   } = useSchool();
 
@@ -143,6 +157,18 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedAlertId, setSelectedAlertId] = useState<string>('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [pdfGenerating, setPdfGenerating] = useState(false);
+  const [signingInProgress, setSigningInProgress] = useState(false);
+  const [signerName, setSignerName] = useState<string>(
+    currentTeacher?.fullName ?? 'Ing. Juan Montenegro'
+  );
+  const [signerCedula, setSignerCedula] = useState<string>(
+    currentTeacher?.cedula ?? '0602914533'
+  );
+  const [signerRole, setSignerRole] = useState<string>(
+    currentTeacher?.title ?? 'Docente Responsable'
+  );
+  const [qrPreviewDataUrl, setQrPreviewDataUrl] = useState<string | null>(null);
 
   // Skill bank persisted in localStorage
   const [skillBank, setSkillBank] = useState<SkillBankItem[]>(loadSkillBank);
@@ -167,6 +193,14 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
       setFeedbackMessage((curr) => (curr === msg ? null : curr));
     }, 3600);
   };
+
+  useEffect(() => {
+    if (currentTeacher) {
+      setSignerName(currentTeacher.fullName);
+      setSignerCedula(currentTeacher.cedula);
+      setSignerRole(currentTeacher.title || 'Docente Responsable');
+    }
+  }, [currentTeacher]);
 
   // Persist skill bank locally
   useEffect(() => {
@@ -578,6 +612,95 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
       )
     : null;
 
+  useEffect(() => {
+    let active = true;
+    const payload = activeCase?.digitalSignature?.qrPayload;
+    if (!payload) {
+      setQrPreviewDataUrl(null);
+      return;
+    }
+    QRCode.toDataURL(payload, {
+      width: 200,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setQrPreviewDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrPreviewDataUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeCase?.digitalSignature?.qrPayload]);
+
+  const handleSignActiveCase = async () => {
+    if (!activeCase) return;
+    setSigningInProgress(true);
+    try {
+      const sig = await signEarlyAlertDigitally(
+        activeCase.id,
+        signerName,
+        signerCedula,
+        signerRole
+      );
+      if (sig) {
+        showToast(
+          `Firma digital verificable registrada: ${sig.signedDayOfWeek} ${sig.signedDate} ${sig.signedTime} (${sig.verificationCode}).`
+        );
+      }
+    } finally {
+      setSigningInProgress(false);
+    }
+  };
+
+  const handleDownloadOfficialPdf = async () => {
+    if (!activeCase) return;
+    setPdfGenerating(true);
+    try {
+      let caseForPdf = activeCase;
+      if (!caseForPdf.digitalSignature) {
+        const signed = await signEarlyAlertDigitally(
+          activeCase.id,
+          signerName,
+          signerCedula,
+          signerRole
+        );
+        if (signed) {
+          caseForPdf = { ...activeCase, digitalSignature: signed };
+        }
+      }
+      const student = state.students.find((s) => s.id === caseForPdf.studentId);
+      const course = state.courses.find((c) => c.id === caseForPdf.courseId);
+      const subject = state.subjects.find((sb) => sb.id === caseForPdf.subjectId);
+      const period = state.periods.find((p) => p.id === caseForPdf.periodId);
+      const { fileName } = await generateRatOfficialPdf({
+        alertCase: caseForPdf,
+        student,
+        course,
+        subject,
+        periodName: period?.name ?? 'Trimestre Activo',
+        institutionName: state.institutionName,
+        academicYear: state.academicYear,
+        fallbackSigner: {
+          name: signerName,
+          cedula: signerCedula,
+          role: signerRole,
+        },
+      });
+      showToast(`Acta oficial generada en hoja membretada Andes College: ${fileName}`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo generar el PDF en hoja membretada.'
+      );
+    } finally {
+      setPdfGenerating(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Normative Banner */}
@@ -611,6 +734,27 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
               <Plus className="w-3.5 h-3.5" />
               Nueva Alerta RAT
             </button>
+            {activeCase && (
+              <button
+                type="button"
+                disabled={pdfGenerating}
+                onClick={handleDownloadOfficialPdf}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                {pdfGenerating ? 'Generando PDF...' : 'Descargar Acta PDF'}
+              </button>
+            )}
+            {onOpenTutorial && (
+              <button
+                type="button"
+                onClick={onOpenTutorial}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <PlayCircle className="w-3.5 h-3.5" />
+                Tutorial Video RAT
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCSV}
@@ -1172,7 +1316,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                 </p>
               ) : (
                 <div className="space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
                         {activeNames.studentName} · {activeNames.subjectName}
@@ -1182,19 +1326,65 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                         <span className="font-semibold text-slate-800">{activeCalc.statusLabel}</span>
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        notifyGuardianEarlyAlert(activeCase.id);
-                        showToast(
-                          `Notificación RAT enviada en tiempo real a la App Familiar de ${activeNames.studentName}.`
-                        );
-                      }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      Notificar a App Familiar
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const entry = notifyEarlyAlertRecipient(
+                            activeCase.id,
+                            'estudiante',
+                            currentTeacher?.fullName
+                          );
+                          if (entry) {
+                            showToast(
+                              `Estudiante notificado: ${entry.dayOfWeek} ${entry.date} a las ${entry.time}.`
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <UserCheck className="w-3.5 h-3.5 text-blue-700" />
+                        Notificar Estudiante
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const entry = notifyEarlyAlertRecipient(
+                            activeCase.id,
+                            'representante',
+                            currentTeacher?.fullName
+                          );
+                          if (entry) {
+                            showToast(
+                              `Representante notificado: ${entry.dayOfWeek} ${entry.date} a las ${entry.time}.`
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        Notificar Representante
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const entry = notifyEarlyAlertRecipient(
+                            activeCase.id,
+                            'ambos',
+                            currentTeacher?.fullName
+                          );
+                          if (entry) {
+                            showToast(
+                              `Notificación conjunta registrada el ${entry.dayOfWeek} ${entry.date} a las ${entry.time}.`
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        Notificar Ambos y App Familiar
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1363,6 +1553,70 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                       compromisos o dilatación injustificada de informe psicopedagógico, la
                       institución podrá activar actas formales y el Código de Convivencia.
                     </p>
+                  </div>
+
+                  {/* Audit Trail of Notifications (Day, Date, Time) */}
+                  <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-blue-700" />
+                        <h4 className="text-xs font-bold text-slate-900">
+                          Bitácora Legal de Notificaciones Emitidas (Día, Fecha y Hora Exacta)
+                        </h4>
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-600 font-semibold">
+                        {(activeCase.notificationLogs ?? []).length} registros guardados
+                      </span>
+                    </div>
+
+                    {(activeCase.notificationLogs ?? []).length === 0 ? (
+                      <div className="p-4 text-xs text-slate-500">
+                        Aún no se registran envíos con sello de fecha y hora. Usa los botones{' '}
+                        <span className="font-semibold text-slate-700">Notificar Estudiante</span>,{' '}
+                        <span className="font-semibold text-slate-700">Notificar Representante</span> o{' '}
+                        <span className="font-semibold text-slate-700">Notificar Ambos</span> para generar constancia automática con día de la semana, fecha y hora.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-600">
+                              <th className="py-2.5 px-3 font-semibold">Día</th>
+                              <th className="py-2.5 px-3 font-semibold">Fecha</th>
+                              <th className="py-2.5 px-3 font-semibold">Hora</th>
+                              <th className="py-2.5 px-3 font-semibold">Destinatario</th>
+                              <th className="py-2.5 px-3 font-semibold">Canal</th>
+                              <th className="py-2.5 px-3 font-semibold">Emitido por / Detalle</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-xs">
+                            {(activeCase.notificationLogs ?? []).map((log) => (
+                              <tr key={log.id} className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                                  {log.dayOfWeek}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                                  {log.date}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono tabular-nums text-blue-700 font-semibold whitespace-nowrap">
+                                  {log.time}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-800 font-medium">
+                                  {log.recipientLabel}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                  {log.channel}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600">
+                                  <div className="font-medium text-slate-800">{log.actorName}</div>
+                                  <div className="text-[11px] text-slate-500">{log.detail}</div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1973,6 +2227,137 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                         className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                       />
                     </div>
+                  </div>
+
+                  {/* Legal Digital Signature (Scannable QR + OCR Day/Time Stamp, Zero Signature Images) */}
+                  <div className="border border-slate-200 rounded-xl bg-slate-50/70 p-4 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <QrCode className="w-4 h-4 text-blue-700" />
+                          <h4 className="text-sm font-bold text-slate-900">
+                            Firma Digital Legal con QR y Sello OCR (Sin Imagen de Firma Manuscrita)
+                          </h4>
+                        </div>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          Valida el expediente con código QR escaneable, resumen legible por OCR, día de la semana, fecha y hora exacta antes de descargar el PDF en hoja membretada.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={signingInProgress}
+                          onClick={handleSignActiveCase}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <FileCheck2 className="w-3.5 h-3.5" />
+                          {signingInProgress
+                            ? 'Generando sello...'
+                            : activeCase.digitalSignature
+                              ? 'Refrescar Firma Digital'
+                              : 'Firmar Digitalmente Ahora'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pdfGenerating}
+                          onClick={handleDownloadOfficialPdf}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          {pdfGenerating
+                            ? 'Generando Acta...'
+                            : 'Descargar Acta Membretada (.pdf)'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Firmante Responsable
+                        </label>
+                        <input
+                          type="text"
+                          value={signerName}
+                          onChange={(e) => setSignerName(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Cédula de Identidad
+                        </label>
+                        <input
+                          type="text"
+                          value={signerCedula}
+                          onChange={(e) => setSignerCedula(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Cargo / Rol Institucional
+                        </label>
+                        <input
+                          type="text"
+                          value={signerRole}
+                          onChange={(e) => setSignerRole(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    {activeCase.digitalSignature ? (
+                      <div className="bg-white border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                        <div className="shrink-0 p-2 bg-white border border-slate-200 rounded-lg text-center">
+                          {qrPreviewDataUrl ? (
+                            <img
+                              src={qrPreviewDataUrl}
+                              alt={`QR verificación ${activeCase.digitalSignature.verificationCode}`}
+                              className="w-28 h-28 object-contain"
+                            />
+                          ) : (
+                            <div className="w-28 h-28 flex items-center justify-center text-xs text-slate-400 font-mono">
+                              QR...
+                            </div>
+                          )}
+                          <div className="text-[10px] font-mono font-bold text-slate-600 mt-1">
+                            QR ESCANEABLE
+                          </div>
+                        </div>
+
+                        <div className="min-w-0 flex-1 font-mono text-[11px] leading-relaxed text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                          <div className="font-bold text-blue-800">
+                            SELLO LEGAL ELECTRONICO VERIFICABLE · LECTURA OCR
+                          </div>
+                          <div>
+                            FOLIO: <span className="font-bold">{activeCase.alertNumber}</span> | CODIGO SHA-256:{' '}
+                            <span className="font-bold">{activeCase.digitalSignature.verificationCode}</span>
+                          </div>
+                          <div>
+                            FIRMANTE: {activeCase.digitalSignature.signerName.toUpperCase()} | C.I.:{' '}
+                            {activeCase.digitalSignature.signerCedula}
+                          </div>
+                          <div>
+                            CARGO: {activeCase.digitalSignature.signerRole.toUpperCase()}
+                          </div>
+                          <div className="font-bold text-slate-900">
+                            ACCION: {activeCase.digitalSignature.signedDayOfWeek.toUpperCase()} {activeCase.digitalSignature.signedDate} · HORA EXACTA: {activeCase.digitalSignature.signedTime}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            ISO-8601: {activeCase.digitalSignature.signedAtIso} · SIN IMAGEN DE FIRMA MANUSCRITA
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-3.5 rounded-lg border border-dashed border-slate-300 bg-white text-xs text-slate-600">
+                        Este expediente aún no tiene sello electrónico aplicado. Haz clic en{' '}
+                        <span className="font-semibold text-slate-900">Firmar Digitalmente Ahora</span>{' '}
+                        para estampar el código QR escaneable y bloque OCR con día y hora exactos, o presiona directamente{' '}
+                        <span className="font-semibold text-slate-900">Descargar Acta Membretada (.pdf)</span>{' '}
+                        para sellarlo y descargarlo automáticamente.
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

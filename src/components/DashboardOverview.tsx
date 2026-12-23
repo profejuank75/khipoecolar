@@ -28,7 +28,8 @@ export type PortalSection =
   | 'actividades'
   | 'notas'
   | 'asistencia'
-  | 'alertas';
+  | 'alertas'
+  | 'tutoriales';
 
 interface DashboardOverviewProps {
   onNavigate: (section: PortalSection) => void;

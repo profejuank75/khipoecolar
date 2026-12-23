@@ -14,6 +14,7 @@ import {
   Award,
   Scale,
   ShieldAlert,
+  PlayCircle,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { TeacherProfile } from '../types/education';
@@ -233,6 +234,19 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
                 {state.earlyAlerts.length}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('tutoriales')}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-blue-700 bg-blue-50/80 hover:bg-blue-100 transition-colors whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-3">
+              <PlayCircle className="w-4 h-4 text-blue-700 shrink-0" />
+              <span>Tutoriales</span>
+            </span>
+            <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-white border border-blue-200 rounded-md text-blue-700">
+              VIDEO RAT
+            </span>
           </button>
           <button
             type="button"

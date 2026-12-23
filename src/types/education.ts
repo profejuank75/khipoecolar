@@ -173,6 +173,31 @@ export interface SkillBankItem {
   objetivo: string;
 }
 
+export interface EarlyAlertNotificationLog {
+  id: string;
+  recipient: 'estudiante' | 'representante' | 'ambos';
+  recipientLabel: string;
+  dayOfWeek: string;
+  date: string;
+  time: string;
+  isoTimestamp: string;
+  channel: string;
+  detail: string;
+  actorName: string;
+}
+
+export interface EarlyAlertDigitalSignature {
+  signerName: string;
+  signerCedula: string;
+  signerRole: string;
+  signedDayOfWeek: string;
+  signedDate: string;
+  signedTime: string;
+  signedAtIso: string;
+  verificationCode: string;
+  qrPayload: string;
+}
+
 export interface EarlyAlertCase {
   id: string;
   studentId: string;
@@ -207,6 +232,8 @@ export interface EarlyAlertCase {
   directorArea: string;
   authorityName: string;
   consolidatedReport: string;
+  notificationLogs?: EarlyAlertNotificationLog[];
+  digitalSignature?: EarlyAlertDigitalSignature;
   startDate: string;
   endDate: string;
   updatedAt: string;

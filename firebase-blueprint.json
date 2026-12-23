@@ -214,6 +214,8 @@
         "directorArea": { "type": "string", "maxLength": 120 },
         "authorityName": { "type": "string", "maxLength": 120 },
         "consolidatedReport": { "type": "string", "maxLength": 2000 },
+        "notificationLogs": { "type": "array" },
+        "digitalSignature": { "type": "object" },
         "startDate": { "type": "string", "maxLength": 16 },
         "endDate": { "type": "string", "maxLength": 16 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },

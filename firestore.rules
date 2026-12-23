@@ -293,7 +293,8 @@ service cloud.firestore {
           'nee', 'guardianNameCI', 'guardianAgreement', 'attendanceDays', 'attendanceNote',
           'planItems', 'logro', 'dificultad', 'sugerencia', 'decision', 'obsNota',
           'ppffNotifFinal', 'deceResponsible', 'directorArea', 'authorityName',
-          'consolidatedReport', 'startDate', 'endDate', 'ownerId', 'createdAt', 'updatedAt'
+          'consolidatedReport', 'notificationLogs', 'digitalSignature',
+          'startDate', 'endDate', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.studentId) &&
         isValidId(data.courseId) &&
@@ -327,6 +328,31 @@ service cloud.firestore {
         data.directorArea is string && data.directorArea.size() <= 120 &&
         data.authorityName is string && data.authorityName.size() <= 120 &&
         data.consolidatedReport is string && data.consolidatedReport.size() <= 2000 &&
+        (!('notificationLogs' in data) || (
+          data.notificationLogs is list &&
+          data.notificationLogs.size() <= 30 &&
+          (data.notificationLogs.size() == 0 || data.notificationLogs[0] is map)
+        )) &&
+        (!('digitalSignature' in data) || (
+          data.digitalSignature is map &&
+          data.digitalSignature.keys().hasAll([
+            'signerName', 'signerCedula', 'signerRole', 'signedDayOfWeek',
+            'signedDate', 'signedTime', 'signedAtIso', 'verificationCode', 'qrPayload'
+          ]) &&
+          data.digitalSignature.keys().hasOnly([
+            'signerName', 'signerCedula', 'signerRole', 'signedDayOfWeek',
+            'signedDate', 'signedTime', 'signedAtIso', 'verificationCode', 'qrPayload'
+          ]) &&
+          data.digitalSignature.signerName is string && data.digitalSignature.signerName.size() <= 140 &&
+          data.digitalSignature.signerCedula is string && data.digitalSignature.signerCedula.size() <= 20 &&
+          data.digitalSignature.signerRole is string && data.digitalSignature.signerRole.size() <= 100 &&
+          data.digitalSignature.signedDayOfWeek is string && data.digitalSignature.signedDayOfWeek.size() <= 20 &&
+          data.digitalSignature.signedDate is string && data.digitalSignature.signedDate.size() <= 24 &&
+          data.digitalSignature.signedTime is string && data.digitalSignature.signedTime.size() <= 20 &&
+          data.digitalSignature.signedAtIso is string && data.digitalSignature.signedAtIso.size() <= 40 &&
+          data.digitalSignature.verificationCode is string && data.digitalSignature.verificationCode.size() <= 80 &&
+          data.digitalSignature.qrPayload is string && data.digitalSignature.qrPayload.size() <= 600
+        )) &&
         data.startDate is string && data.startDate.size() <= 16 &&
         data.endDate is string && data.endDate.size() <= 16 &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
@@ -531,8 +557,9 @@ service cloud.firestore {
               'notifDECE', 'nee', 'guardianNameCI', 'guardianAgreement',
               'attendanceDays', 'attendanceNote', 'planItems', 'logro', 'dificultad',
               'sugerencia', 'decision', 'obsNota', 'ppffNotifFinal', 'deceResponsible',
-              'directorArea', 'authorityName', 'consolidatedReport', 'startDate',
-              'endDate', 'activityId', 'activityTitle', 'updatedAt'
+              'directorArea', 'authorityName', 'consolidatedReport', 'notificationLogs',
+              'digitalSignature', 'startDate', 'endDate', 'activityId', 'activityTitle',
+              'updatedAt'
             ])
           );
         allow delete: if isVerified() && isValidId(alertId) && isOwnerOrAdmin(existing());
