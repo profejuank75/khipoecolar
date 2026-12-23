@@ -9,7 +9,7 @@ import {
 import { DayOfWeek } from '../types/education';
 
 export const ScheduleGenerator: React.FC = () => {
-  const { state, regenerateCourseSchedule, updateScheduleSlot } = useSchool();
+  const { state, regenerateCourseSchedule, updateScheduleSlot, clearSchedule } = useSchool();
   const [viewMode, setViewMode] = useState<'docente' | 'curso'>('docente');
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(
     state.teachers[0]?.id ?? ''
@@ -136,6 +136,18 @@ export const ScheduleGenerator: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm('¿Estás seguro de vaciar todos los horarios guardados?')) {
+                clearSchedule();
+                setFeedback({ type: 'ok', message: 'Se han vaciado todos los horarios. Ya puedes crear nuevos.' });
+              }
+            }}
+            className="px-3.5 py-2 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <span>Vaciar Todos los Horarios</span>
+          </button>
           <button
             type="button"
             onClick={handleExportCSV}

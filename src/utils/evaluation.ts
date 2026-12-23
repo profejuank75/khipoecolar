@@ -12,6 +12,13 @@ import {
 
 export const DAYS_OF_WEEK: DayOfWeek[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
 
+export function normalizeSlotIdPart(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
 export interface TimeBlock {
   index: number;
   label: string;
@@ -405,7 +412,7 @@ export function generateConflictFreeSchedule(
             remaining -= 1;
 
             newSlots.push({
-              id: `slot-${courseId}-${day}-${block.index}`,
+              id: `slot-${normalizeSlotIdPart(courseId)}-${normalizeSlotIdPart(day)}-${block.index}`,
               courseId,
               day,
               blockIndex: block.index,

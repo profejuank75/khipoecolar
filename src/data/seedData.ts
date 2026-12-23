@@ -356,7 +356,7 @@ export const INITIAL_SCHOOL_STATE: SchoolState = {
   evaluationModel: LAW_PRESETS.loei_trimestral_70_30,
   courses: COURSES,
   subjects: SUBJECTS,
-  schedule: buildInitialSchedule(),
+  schedule: [],
   students: STUDENTS,
   activities: ACTIVITIES,
   grades: GRADES,

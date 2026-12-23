@@ -85,12 +85,13 @@ service cloud.firestore {
         data.evaluationModel.scaleMax is number && data.evaluationModel.scaleMax > 0 && data.evaluationModel.scaleMax <= 100 &&
         data.evaluationModel.passingScore is number && data.evaluationModel.passingScore >= 0 && data.evaluationModel.passingScore <= 100 &&
         data.evaluationModel.weights is map &&
-        data.evaluationModel.weights.keys().hasAll(['tarea', 'leccion', 'taller', 'proyecto', 'examen']) &&
-        data.evaluationModel.weights.keys().hasOnly(['tarea', 'leccion', 'taller', 'proyecto', 'examen']) &&
+        data.evaluationModel.weights.keys().hasAll(['tarea', 'leccion', 'taller', 'proyecto', 'interdisciplinar', 'examen']) &&
+        data.evaluationModel.weights.keys().hasOnly(['tarea', 'leccion', 'taller', 'proyecto', 'interdisciplinar', 'examen']) &&
         data.evaluationModel.weights.tarea is number &&
         data.evaluationModel.weights.leccion is number &&
         data.evaluationModel.weights.taller is number &&
         data.evaluationModel.weights.proyecto is number &&
+        data.evaluationModel.weights.interdisciplinar is number &&
         data.evaluationModel.weights.examen is number &&
         data.periods is list && data.periods.size() >= 1 && data.periods.size() <= 6 &&
         data.periods[0] is map &&
@@ -213,7 +214,7 @@ service cloud.firestore {
         isValidId(data.periodId) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
         data.description is string && data.description.size() <= 800 &&
-        data.type is string && data.type in ['tarea', 'leccion', 'taller', 'proyecto', 'examen'] &&
+        data.type is string && data.type in ['tarea', 'leccion', 'taller', 'proyecto', 'interdisciplinar', 'examen'] &&
         data.dueDate is string && data.dueDate.size() == 10 &&
         data.maxScore is number && data.maxScore > 0 && data.maxScore <= 100 &&
         data.published is bool &&

@@ -12,11 +12,13 @@ import {
   ChevronRight,
   Clock,
   Award,
+  Scale,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { TeacherProfile } from '../types/education';
 import { CourseSvgCover } from './CourseSvgCover';
 import { Avatar } from './Avatar';
+import { MinEducNormativaModal } from './MinEducNormativaModal';
 
 interface TeacherCoursesViewProps {
   teacher: TeacherProfile;
@@ -43,6 +45,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   const [selectedYear, setSelectedYear] = useState('2026 - 2027');
   const [selectedSchool, setSelectedSchool] = useState('Unidad Educativa Andina del Saber');
   const [currentMonthDate, setCurrentMonthDate] = useState(new Date(2026, 11, 1)); // December 2026
+  const [showNormativaModal, setShowNormativaModal] = useState(false);
 
   // Get assigned subjects
   const assignedItems = state.subjects
@@ -87,46 +90,43 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
   // Schedule grid hours (40-min blocks matching reference image)
   const timeSlots = [
-    { start: '08:00', end: '08:40' },
-    { start: '08:40', end: '09:20' },
-    { start: '09:20', end: '10:00' },
-    { start: '10:00', end: '10:40', recess: 'Receso Escuela (10:00 - 10:40)' },
-    { start: '10:40', end: '11:20', recess: 'Receso Colegio (10:40 - 11:20)' },
-    { start: '11:20', end: '12:00' },
-    { start: '12:00', end: '12:40' },
-    { start: '12:40', end: '13:20' },
-    { start: '13:20', end: '14:00' },
+    { start: '08:00', end: '08:40', blockIndex: 0 },
+    { start: '08:40', end: '09:20', blockIndex: 1 },
+    { start: '09:20', end: '10:00', blockIndex: 2 },
+    { start: '10:00', end: '10:40', blockIndex: 3, recess: 'RECESO ESCUELA (1.º a 7.º EGB)' },
+    { start: '10:40', end: '11:20', blockIndex: 4, recess: 'RECESO COLEGIO (8.º EGB a 3.º BGU)' },
+    { start: '11:20', end: '12:00', blockIndex: 5 },
+    { start: '12:00', end: '12:40', blockIndex: 6 },
+    { start: '12:40', end: '13:20', blockIndex: 7 },
+    { start: '13:20', end: '14:00', blockIndex: 8 },
   ];
 
   const daysOfWeek = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
 
-  // Mapping matching reference schedule style
-  const getScheduleCell = (day: string, start: string) => {
+  const teacherSubjectIds = new Set(
+    state.subjects.filter((s) => s.teacherId === teacher.id).map((s) => s.id)
+  );
+
+  // Dynamic lookup from state.schedule so coordinator edits update instantly
+  const getScheduleCell = (day: string, blockIndex: number, start: string) => {
     if (start === '10:00') return { label: 'RECESO ESCUELA (1.º a 7.º EGB)', recess: true };
     if (start === '10:40') return { label: 'RECESO COLEGIO (8.º EGB a 3.º BGU)', recess: true };
-    
-    if (day === 'Lunes') {
-      if (start === '08:00' || start === '08:40') return { label: '6.º EGB\nINFORMÁTICA', courseId: 'c6', subjectId: 's6' };
-      if (start === '09:20' || start === '12:00' || start === '12:40') return { label: '1.º EGB\nCOMPUTACIÓN', courseId: 'c1', subjectId: 's1' };
-    }
-    if (day === 'Martes') {
-      if (start === '08:00' || start === '08:40') return { label: '8.º EGB\nROBÓTICA', courseId: 'c8', subjectId: 's8' };
-      if (start === '09:20' || start === '11:20') return { label: '9.º EGB\nROBÓTICA', courseId: 'c9', subjectId: 's9' };
-    }
-    if (day === 'Miércoles') {
-      if (start === '08:00' || start === '08:40') return { label: '7.º EGB\nINFORMÁTICA', courseId: 'c7', subjectId: 's7' };
-      if (start === '09:20' || start === '11:20') return { label: '3.º EGB\nINFORMÁTICA', courseId: 'c3', subjectId: 's3' };
-    }
-    if (day === 'Jueves') {
-      if (start === '08:00') return { label: '10.º EGB\nACOMP. INTEGRAL', courseId: 'c10', subjectId: 's10' };
-      if (start === '11:20' || start === '12:00') return { label: '2.º BGU\nROBÓTICA', courseId: 'c12', subjectId: 's12' };
-    }
-    if (day === 'Viernes') {
-      if (start === '08:00' || start === '08:40') return { label: '1.º BGU\nROBÓTICA\nCorregir Registro', courseId: 'c11', subjectId: 's11', highlight: true };
-      if (start === '11:20' || start === '12:00') return { label: '3.º BGU\nROBÓTICA\nCorregir Registro', courseId: 'c13', subjectId: 's13', highlight: true };
-      if (start === '12:40' || start === '13:20' || start === '13:20') return { label: '10.º EGB\nROBÓTICA\nCorregir Registro', courseId: 'c10', subjectId: 's10', highlight: true };
-    }
-    return null;
+
+    const slot = state.schedule.find(
+      (s) => s.day === day && s.blockIndex === blockIndex && teacherSubjectIds.has(s.subjectId)
+    );
+    if (!slot) return null;
+
+    const course = state.courses.find((c) => c.id === slot.courseId);
+    const subject = state.subjects.find((s) => s.id === slot.subjectId);
+    if (!course || !subject) return null;
+
+    return {
+      label: `${course.shortName}\n${subject.name.toUpperCase()}`,
+      courseId: course.id,
+      subjectId: subject.id,
+      highlight: true,
+    };
   };
 
   return (
@@ -218,11 +218,19 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
             <CalendarIcon className="w-4 h-4 text-slate-400" />
             <span>Horarios de Clases</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setShowNormativaModal(true)}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 transition-colors mt-2"
+          >
+            <Scale className="w-4 h-4 text-purple-600" />
+            <span>Normativa 2026 & Guías</span>
+          </button>
           {teacher.roles.includes('coordinador') && (
             <button
               type="button"
               onClick={onSwitchToCoordinator}
-              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors mt-2"
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors mt-1"
             >
               <Award className="w-4 h-4 text-indigo-600" />
               <span>Panel Coordinación ({totalWeeklyHours}h)</span>
@@ -368,7 +376,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
             <div className="space-y-0.5">
               <h3 className="text-sm font-display font-bold text-slate-900 flex items-center gap-2">
                 <Clock className="w-4 h-4 text-slate-700" />
-                <span>Horario Docente (40 Minutos por Bloque)</span>
+                <span>Horario Docente (Dinámico según cambios del Coordinador)</span>
               </h3>
               <p className="text-xs text-slate-500">
                 Clic en cualquier hora de clase para abrir el curso y gestionar actividades o notas.
@@ -398,7 +406,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
                       {slot.start} - {slot.end}
                     </td>
                     {daysOfWeek.map((day) => {
-                      const cell = getScheduleCell(day, slot.start);
+                      const cell = getScheduleCell(day, slot.blockIndex, slot.start);
                       if (cell?.recess) {
                         return (
                           <td
@@ -419,11 +427,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
                                   onOpenCourseActivities(cell.courseId, cell.subjectId);
                                 }
                               }}
-                              className={`p-2 rounded-lg text-[11px] font-medium cursor-pointer transition-colors shadow-2xs whitespace-pre-line text-center ${
-                                cell.highlight
-                                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border border-emerald-300 font-semibold'
-                                  : 'bg-white hover:bg-slate-50 text-slate-800 border border-slate-200'
-                              }`}
+                              className="p-2 rounded-lg text-[11px] font-medium cursor-pointer transition-colors shadow-2xs whitespace-pre-line text-center bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border border-emerald-300 font-semibold"
                               title="Hacer clic para abrir curso"
                             >
                               {cell.label}
@@ -573,6 +577,11 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
           </div>
         </div>
       </aside>
+
+      <MinEducNormativaModal
+        isOpen={showNormativaModal}
+        onClose={() => setShowNormativaModal(false)}
+      />
     </div>
   );
 };

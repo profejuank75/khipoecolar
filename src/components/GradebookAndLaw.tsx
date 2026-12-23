@@ -22,6 +22,7 @@ import {
   EvaluationWeights,
   LawPresetId,
 } from '../types/education';
+import { MinEducNormativaModal } from './MinEducNormativaModal';
 
 interface GradebookAndLawProps {
   initialCourseId?: string;
@@ -167,6 +168,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [showLawEditor, setShowLawEditor] = useState(false);
   const [showQuickCreate, setShowQuickCreate] = useState(false);
+  const [showNormativaModal, setShowNormativaModal] = useState(false);
 
   // Quick create activity inside Gradebook
   const [newTitle, setNewTitle] = useState('');
@@ -385,6 +387,14 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
           >
             <SlidersHorizontal className="w-4 h-4" />
             <span>Ponderación ({formativeSum}/{weights.examen})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowNormativaModal(true)}
+            className="px-3.5 py-2 text-sm font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-lg hover:bg-purple-100 inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Scale className="w-4 h-4 text-purple-600" />
+            <span>Normativa 2026 & Guías</span>
           </button>
           <button
             type="button"
@@ -1121,6 +1131,11 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
           </div>
         </div>
       )}
+
+      <MinEducNormativaModal
+        isOpen={showNormativaModal}
+        onClose={() => setShowNormativaModal(false)}
+      />
     </div>
   );
 };

@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -31,7 +32,11 @@ import {
   TeacherProfile,
 } from '../types/education';
 import { INITIAL_SCHOOL_STATE } from '../data/seedData';
-import { LAW_PRESETS, generateConflictFreeSchedule } from '../utils/evaluation';
+import {
+  LAW_PRESETS,
+  generateConflictFreeSchedule,
+  normalizeSlotIdPart,
+} from '../utils/evaluation';
 import {
   OperationType,
   auth,
@@ -103,6 +108,7 @@ interface SchoolContextValue {
     justificationText: string
   ) => void;
   approveJustification: (recordId: string) => void;
+  clearSchedule: () => void;
   resetDemoData: () => void;
 }
 
@@ -174,6 +180,38 @@ function loadInitialState(): SchoolState {
           changed = true;
         }
 
+        // Ensure evaluationModel weights always includes interdisciplinar
+        if (parsed.evaluationModel?.weights && parsed.evaluationModel.weights.interdisciplinar === undefined) {
+          parsed = {
+            ...parsed,
+            evaluationModel: {
+              ...parsed.evaluationModel,
+              weights: {
+                ...parsed.evaluationModel.weights,
+                interdisciplinar: 0,
+              },
+            },
+          };
+          changed = true;
+        }
+
+        // Normalize schedule slot IDs to ASCII-only so Firestore isValidId passes
+        if (Array.isArray(parsed.schedule)) {
+          let scheduleNormalized = false;
+          const normalizedSchedule = parsed.schedule.map((slot) => {
+            const safeId = `slot-${normalizeSlotIdPart(slot.courseId)}-${normalizeSlotIdPart(slot.day)}-${slot.blockIndex}`;
+            if (slot.id !== safeId) {
+              scheduleNormalized = true;
+              return { ...slot, id: safeId };
+            }
+            return slot;
+          });
+          if (scheduleNormalized) {
+            parsed = { ...parsed, schedule: normalizedSchedule };
+            changed = true;
+          }
+        }
+
         if (changed) {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
         }
@@ -237,28 +275,53 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return unsubscribe;
   }, []);
 
-  // Ensure root school doc exists before writing subcollections
+  const rootDocInitPromisesRef = useRef<Record<string, Promise<void> | undefined>>({});
+
+  // Ensure root school doc exists before writing subcollections (deduplicated against concurrent writes)
   const ensureSchoolRootDoc = useCallback(
     async (uid: string, snapshotState: SchoolState) => {
-      const rootPath = `schools/${uid}`;
-      try {
-        const snap = await getDoc(doc(db, 'schools', uid));
-        if (!snap.exists()) {
-          await setDoc(doc(db, 'schools', uid), {
-            institutionName: cleanStr(snapshotState.institutionName, 160),
-            academicYear: cleanStr(snapshotState.academicYear, 32),
-            activePeriodId: cleanStr(snapshotState.activePeriodId, 64),
-            evaluationModel: snapshotState.evaluationModel,
-            periods: snapshotState.periods.slice(0, 6),
-            ownerId: uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          setCloudHasData(true);
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, rootPath);
+      const existingPromise = rootDocInitPromisesRef.current[uid];
+      if (existingPromise) {
+        return existingPromise;
       }
+
+      const initPromise = (async () => {
+        const rootPath = `schools/${uid}`;
+        try {
+          const snap = await getDoc(doc(db, 'schools', uid));
+          if (!snap.exists()) {
+            const safeWeights = {
+              tarea: snapshotState.evaluationModel.weights.tarea ?? 25,
+              leccion: snapshotState.evaluationModel.weights.leccion ?? 25,
+              taller: snapshotState.evaluationModel.weights.taller ?? 10,
+              proyecto: snapshotState.evaluationModel.weights.proyecto ?? 10,
+              interdisciplinar: snapshotState.evaluationModel.weights.interdisciplinar ?? 10,
+              examen: snapshotState.evaluationModel.weights.examen ?? 20,
+            };
+            await setDoc(doc(db, 'schools', uid), {
+              institutionName: cleanStr(snapshotState.institutionName, 160),
+              academicYear: cleanStr(snapshotState.academicYear, 32),
+              activePeriodId: cleanStr(snapshotState.activePeriodId, 64),
+              evaluationModel: {
+                ...snapshotState.evaluationModel,
+                weights: safeWeights,
+              },
+              periods: snapshotState.periods.slice(0, 6),
+              ownerId: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setCloudHasData(true);
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, rootPath);
+        } finally {
+          delete rootDocInitPromisesRef.current[uid];
+        }
+      })();
+
+      rootDocInitPromisesRef.current[uid] = initPromise;
+      return initPromise;
     },
     []
   );
@@ -564,8 +627,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       for (const sl of current.schedule) {
+        const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
         ops.push({
-          path: ['schools', uid, 'scheduleSlots', sl.id],
+          path: ['schools', uid, 'scheduleSlots', safeSlotId],
           data: {
             courseId: sl.courseId,
             day: sl.day,
@@ -596,24 +660,27 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [firebaseUser, ensureSchoolRootDoc]);
 
-  // Helper to write a single doc to Firestore if signed in
+  // Helper to write a single doc to Firestore if signed in (safe upsert preserving createdAt/ownerId)
   const writeCloudDoc = useCallback(
     async (subName: string, docId: string, data: Record<string, unknown>, isCreate = true) => {
       if (!firebaseUser || !firebaseUser.emailVerified) return;
       const uid = firebaseUser.uid;
-      const path = `schools/${uid}/${subName}/${docId}`;
+      const safeDocId = normalizeSlotIdPart(docId);
+      const path = `schools/${uid}/${subName}/${safeDocId}`;
       try {
         await ensureSchoolRootDoc(uid, stateRef.current);
-        if (isCreate) {
-          await setDoc(doc(db, 'schools', uid, subName, docId), {
+        const ref = doc(db, 'schools', uid, subName, safeDocId);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, {
+            ...data,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (isCreate) {
+          await setDoc(ref, {
             ...data,
             ownerId: uid,
             createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await updateDoc(doc(db, 'schools', uid, subName, docId), {
-            ...data,
             updatedAt: serverTimestamp(),
           });
         }
@@ -854,23 +921,59 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (firebaseUser?.emailVerified) {
           const uid = firebaseUser.uid;
-          ensureSchoolRootDoc(uid, prev).then(async () => {
-            const batch = writeBatch(db);
-            for (const sl of slots) {
-              batch.set(doc(db, 'schools', uid, 'scheduleSlots', sl.id), {
-                courseId: sl.courseId,
-                day: sl.day,
-                blockIndex: sl.blockIndex,
-                subjectId: sl.subjectId,
-                teacherName: cleanStr(sl.teacherName, 120),
-                room: cleanStr(sl.room, 80),
-                ownerId: uid,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-            }
-            await batch.commit();
-          }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/scheduleSlots`));
+          ensureSchoolRootDoc(uid, prev)
+            .then(async () => {
+              const existingSnap = await getDocs(
+                query(
+                  collection(db, 'schools', uid, 'scheduleSlots'),
+                  where('ownerId', '==', uid),
+                  limit(300)
+                )
+              );
+              const existingForCourse = new Set<string>();
+              const newSlotIds = new Set(slots.map((s) => s.id));
+              const batch = writeBatch(db);
+
+              for (const d of existingSnap.docs) {
+                if (d.data().courseId === courseId) {
+                  if (newSlotIds.has(d.id)) {
+                    existingForCourse.add(d.id);
+                  } else {
+                    batch.delete(d.ref);
+                  }
+                }
+              }
+
+              for (const sl of slots) {
+                const ref = doc(db, 'schools', uid, 'scheduleSlots', sl.id);
+                if (existingForCourse.has(sl.id)) {
+                  batch.update(ref, {
+                    day: sl.day,
+                    blockIndex: sl.blockIndex,
+                    subjectId: sl.subjectId,
+                    teacherName: cleanStr(sl.teacherName, 120),
+                    room: cleanStr(sl.room, 80),
+                    updatedAt: serverTimestamp(),
+                  });
+                } else {
+                  batch.set(ref, {
+                    courseId: sl.courseId,
+                    day: sl.day,
+                    blockIndex: sl.blockIndex,
+                    subjectId: sl.subjectId,
+                    teacherName: cleanStr(sl.teacherName, 120),
+                    room: cleanStr(sl.room, 80),
+                    ownerId: uid,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                }
+              }
+              await batch.commit();
+            })
+            .catch((err) =>
+              handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/scheduleSlots`)
+            );
         }
 
         const { events } = pushEvent(prev, {
@@ -895,7 +998,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateScheduleSlot = useCallback(
     (courseId: string, day: DayOfWeek, blockIndex: number, subjectId: string | null) => {
       commitLocal((prev) => {
-        const slotId = `slot-${courseId}-${day}-${blockIndex}`;
+        const slotId = `slot-${normalizeSlotIdPart(courseId)}-${normalizeSlotIdPart(day)}-${blockIndex}`;
         const filtered = prev.schedule.filter(
           (s) => !(s.courseId === courseId && s.day === day && s.blockIndex === blockIndex)
         );
@@ -1377,6 +1480,36 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [commitLocal, writeCloudDoc]
   );
 
+  const clearSchedule = useCallback(() => {
+    commitLocal((prev) => ({
+      ...prev,
+      schedule: [],
+    }));
+    if (firebaseUser?.emailVerified) {
+      const uid = firebaseUser.uid;
+      getDocs(
+        query(
+          collection(db, 'schools', uid, 'scheduleSlots'),
+          where('ownerId', '==', uid),
+          limit(300)
+        )
+      )
+        .then(async (snap) => {
+          if (snap.empty) return;
+          for (let i = 0; i < snap.docs.length; i += 350) {
+            const batch = writeBatch(db);
+            for (const d of snap.docs.slice(i, i + 350)) {
+              batch.delete(d.ref);
+            }
+            await batch.commit();
+          }
+        })
+        .catch((err) =>
+          handleFirestoreError(err, OperationType.DELETE, `schools/${uid}/scheduleSlots`)
+        );
+    }
+  }, [commitLocal, firebaseUser]);
+
   const resetDemoData = useCallback(() => {
     persistLocalAndBroadcast(INITIAL_SCHOOL_STATE);
     setState(INITIAL_SCHOOL_STATE);
@@ -1415,6 +1548,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         markCourseAllPresent,
         submitParentJustification,
         approveJustification,
+        clearSchedule,
         resetDemoData,
       }}
     >
