@@ -147,12 +147,89 @@ export interface AttendanceRecord {
   updatedAt: string;
 }
 
+export type EarlyAlertMoment = 'formativa_continua' | 'cierre_sumativa';
+
+export type EarlyAlertEvalOrigin =
+  | 'formativa'
+  | 'sumativa_refuerzo'
+  | 'sumativa_directa';
+
+export type EarlyAlertDecision = 'cerrar' | 'continuar' | 'dece';
+
+export interface EarlyAlertPlanItem {
+  id: string;
+  destreza: string;
+  objetivo: string;
+  modalidad: string;
+  tipoAtencion: string;
+  duracion: string;
+  estrategia: string;
+  actividad: string;
+  evidencia: string;
+}
+
+export interface SkillBankItem {
+  destreza: string;
+  objetivo: string;
+}
+
+export interface EarlyAlertCase {
+  id: string;
+  studentId: string;
+  courseId: string;
+  subjectId: string;
+  periodId: string;
+  activityId?: string;
+  activityTitle?: string;
+  moment: EarlyAlertMoment;
+  evalOrigin: EarlyAlertEvalOrigin;
+  alertNumber: string;
+  reportMonth: string;
+  initialScore: number;
+  reinforcementScore: number | null;
+  finalScore: number | null;
+  notifStudent: boolean;
+  notifGuardian: boolean;
+  notifDECE: boolean;
+  nee: 'SI' | 'NO';
+  guardianNameCI: string;
+  guardianAgreement: string;
+  attendanceDays: boolean[];
+  attendanceNote: string;
+  planItems: EarlyAlertPlanItem[];
+  logro: string;
+  dificultad: string;
+  sugerencia: string;
+  decision: EarlyAlertDecision;
+  obsNota: string;
+  ppffNotifFinal: string;
+  deceResponsible: string;
+  directorArea: string;
+  authorityName: string;
+  consolidatedReport: string;
+  startDate: string;
+  endDate: string;
+  updatedAt: string;
+}
+
+export interface EarlyAlertPrefill {
+  studentId: string;
+  courseId: string;
+  subjectId: string;
+  periodId: string;
+  activityId?: string;
+  activityTitle?: string;
+  initialScore: number;
+  moment: EarlyAlertMoment;
+  evalOrigin: EarlyAlertEvalOrigin;
+}
+
 export interface RealtimeEvent {
   id: string;
   timestamp: string;
   targetStudentId: string | 'all';
   courseId: string;
-  category: 'nota' | 'tarea' | 'asistencia' | 'horario' | 'justificacion';
+  category: 'nota' | 'tarea' | 'asistencia' | 'horario' | 'justificacion' | 'alerta';
   title: string;
   detail: string;
 }
@@ -171,5 +248,6 @@ export interface SchoolState {
   activities: Activity[];
   grades: GradeEntry[];
   attendance: AttendanceRecord[];
+  earlyAlerts: EarlyAlertCase[];
   realtimeEvents: RealtimeEvent[];
 }

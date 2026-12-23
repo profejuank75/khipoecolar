@@ -1,0 +1,1455 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RAT-2026 | Ruta de Alerta Temprana y Mejora de Calificaciones (MINEDEC 00082-A)</title>
+<style>
+  :root {
+    --primary: #00205B;
+    --primary-light: #16397A;
+    --accent: #00A6A6;
+    --accent-soft: #E7F5F1;
+    --sky-soft: #D9EEF7;
+    --bg: #F4F7FA;
+    --card: #FFFFFF;
+    --text: #1E293B;
+    --muted: #5A6778;
+    --border: #CBD5E1;
+    --danger: #DC2626;
+    --danger-bg: #FEF2F2;
+    --warn: #D97706;
+    --warn-bg: #FFFBEB;
+    --success: #059669;
+    --success-bg: #ECFDF5;
+    --radius: 10px;
+    --shadow: 0 4px 14px rgba(0, 32, 91, 0.08);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+    font-size: 14px;
+  }
+
+  /* Header & Topbar */
+  .topbar {
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
+    color: #fff;
+    padding: 16px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.15);
+  }
+  .topbar-brand h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: 0.2px; }
+  .topbar-brand p { font-size: 0.8rem; color: var(--sky-soft); margin-top: 2px; }
+  .topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .btn {
+    border: none;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .btn-accent { background: var(--accent); color: #fff; }
+  .btn-accent:hover { background: #008C8C; }
+  .btn-light { background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.28); }
+  .btn-light:hover { background: rgba(255,255,255,0.24); }
+  .btn-outline { background: #fff; color: var(--primary); border: 1px solid var(--border); }
+  .btn-outline:hover { background: var(--sky-soft); border-color: var(--primary); }
+  .btn-danger { background: var(--danger-bg); color: var(--danger); border: 1px solid #FECACA; padding: 4px 8px; font-size: 0.75rem; }
+  .btn-danger:hover { background: #FEE2E2; }
+  .btn-sm { padding: 5px 10px; font-size: 0.78rem; }
+
+  /* Navigation Tabs */
+  .nav-tabs {
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+  .tab-btn {
+    background: transparent;
+    border: none;
+    border-bottom: 3px solid transparent;
+    padding: 12px 16px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .tab-btn:hover { color: var(--primary); background: #F8FAFC; }
+  .tab-btn.active { color: var(--primary); border-bottom-color: var(--accent); background: var(--accent-soft); }
+
+  /* Layout Container */
+  .container { max-width: 1380px; margin: 20px auto; padding: 0 20px 60px; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; animation: fadeIn 0.2s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* KPI Summary Strip */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .kpi-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    border-left: 4px solid var(--primary);
+    box-shadow: var(--shadow);
+  }
+  .kpi-card.alert { border-left-color: var(--danger); }
+  .kpi-card.ok { border-left-color: var(--success); }
+  .kpi-card.warn { border-left-color: var(--warn); }
+  .kpi-label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-weight: 700; }
+  .kpi-val { font-size: 1.55rem; font-weight: 800; color: var(--primary); margin-top: 4px; }
+  .kpi-card.alert .kpi-val { color: var(--danger); }
+  .kpi-card.ok .kpi-val { color: var(--success); }
+  .kpi-card.warn .kpi-val { color: var(--warn); }
+  .kpi-sub { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
+
+  /* Section Cards */
+  .card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    margin-bottom: 20px;
+    border: 1px solid #E2E8F0;
+    overflow: hidden;
+  }
+  .card-header {
+    background: #F8FAFC;
+    border-bottom: 1px solid var(--border);
+    padding: 12px 18px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-header h2 {
+    font-size: 1rem;
+    color: var(--primary);
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge-step {
+    background: var(--primary);
+    color: #fff;
+    font-size: 0.74rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .card-body { padding: 18px; }
+
+  /* Form Grid */
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px 16px;
+  }
+  .form-group { display: flex; flex-direction: column; gap: 4px; }
+  .form-group label { font-size: 0.76rem; font-weight: 700; color: var(--primary); }
+  input[type="text"], input[type="number"], input[type="date"], select, textarea {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 0.84rem;
+    font-family: inherit;
+    color: var(--text);
+    background: #fff;
+    transition: border-color 0.15s;
+  }
+  input:focus, select:focus, textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0, 166, 166, 0.15);
+  }
+  textarea { resize: vertical; min-height: 54px; }
+
+  /* Tables */
+  .table-wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th {
+    background: var(--primary);
+    color: #fff;
+    text-align: left;
+    padding: 9px 10px;
+    font-weight: 600;
+    font-size: 0.76rem;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+  }
+  th.sub-th { background: var(--primary-light); font-size: 0.72rem; text-align: center; }
+  td {
+    border-bottom: 1px solid #E2E8F0;
+    padding: 7px 8px;
+    vertical-align: middle;
+  }
+  tr:hover td { background: #F8FAFC; }
+
+  /* Status Pills & Badges */
+  .pill {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .pill-danger { background: var(--danger-bg); color: var(--danger); border: 1px solid #FECACA; }
+  .pill-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #FDE68A; }
+  .pill-ok { background: var(--success-bg); color: var(--success); border: 1px solid #A7F3D0; }
+  .pill-info { background: var(--sky-soft); color: var(--primary); border: 1px solid #BAE6FD; }
+
+  .num-input { width: 74px !important; text-align: center; font-weight: 700; }
+  .readonly-box {
+    background: #F1F5F9;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-weight: 700;
+    text-align: center;
+    color: var(--primary);
+    min-width: 68px;
+    display: inline-block;
+  }
+
+  /* Legal Commitment Box */
+  .legal-box {
+    background: var(--sky-soft);
+    border-left: 4px solid var(--primary);
+    padding: 14px 16px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    color: #0F172A;
+    margin-bottom: 16px;
+  }
+  .legal-box h4 { color: var(--primary); margin-bottom: 6px; font-size: 0.88rem; }
+  .legal-box ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+
+  /* Rule Banner */
+  .norma-banner {
+    background: var(--accent-soft);
+    border: 1px solid #99F6E4;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 0.8rem;
+    color: #0F3D3E;
+    margin-bottom: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Signatures Grid */
+  .sig-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .sig-box {
+    border: 1px dashed #94A3B8;
+    border-radius: 8px;
+    padding: 14px;
+    text-align: center;
+    background: #FAFAF9;
+  }
+  .sig-line { border-top: 1px solid #334155; margin: 38px 16px 6px; }
+  .sig-role { font-weight: 700; font-size: 0.78rem; color: var(--primary); }
+  .sig-name { font-size: 0.78rem; color: var(--muted); }
+
+  /* Destrezas Bank Table */
+  .mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .mini-grid { grid-template-columns: 1fr; } }
+
+  /* Checkbox group */
+  .chk-row { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  .chk-label { display: inline-flex; align-items: center; gap: 3px; font-size: 0.74rem; cursor: pointer; }
+
+  /* Print Styles */
+  @media print {
+    body { background: #fff; font-size: 11px; }
+    .topbar-actions, .nav-tabs, .no-print, .btn { display: none !important; }
+    .topbar { background: #00205B !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; padding: 10px 16px; }
+    .container { max-width: 100%; margin: 0; padding: 8px; }
+    .tab-panel { display: block !important; page-break-inside: avoid; margin-bottom: 16px; }
+    #tab-normativa { display: none !important; }
+    .card { box-shadow: none; border: 1px solid #94A3B8; margin-bottom: 12px; break-inside: avoid; }
+    input, select, textarea { border: none; border-bottom: 1px solid #94A3B8; border-radius: 0; padding: 2px 4px; background: transparent; }
+    th { background: #00205B !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-brand">
+    <h1>RUTA DE ALERTA TEMPRANA POR BAJO DESEMPEÑO (RAT)</h1>
+    <p>Sistema de Gestión Académica y Refuerzo Pedagógico • Acuerdo Ministerial Nro. MINEDEC-2026-00082-A &amp; Instructivo 2026</p>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn btn-light" onclick="cargarDemo()" title="Cargar datos de ejemplo para probar cálculos">✨ Cargar Demo</button>
+    <button class="btn btn-light" onclick="exportarJSON()">💾 Exportar Respaldo (.json)</button>
+    <button class="btn btn-light" onclick="document.getElementById('importFile').click()">📂 Importar</button>
+    <input type="file" id="importFile" accept=".json" style="display:none" onchange="importarJSON(event)">
+    <button class="btn btn-light" onclick="limpiarTodo()">🗑️ Limpiar</button>
+    <button class="btn btn-accent" onclick="window.print()">🖨️ Imprimir / PDF Oficial</button>
+  </div>
+</header>
+
+<nav class="nav-tabs">
+  <button class="tab-btn active" onclick="switchTab('tab-datos', this)">1. Datos y Nómina</button>
+  <button class="tab-btn" onclick="switchTab('tab-programacion', this)">2. Programación y Notificación</button>
+  <button class="tab-btn" onclick="switchTab('tab-planificacion', this)">3. Planificación de Destrezas</button>
+  <button class="tab-btn" onclick="switchTab('tab-asistencia', this)">4. Asistencia (5 Días)</button>
+  <button class="tab-btn" onclick="switchTab('tab-resultados', this)">5. Resultados e Informe Final</button>
+  <button class="tab-btn" onclick="switchTab('tab-normativa', this)">⚖️ Guía Normativa 2026</button>
+</nav>
+
+<main class="container">
+
+  <!-- KPI STRIP -->
+  <section class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-label">Total Estudiantes Nómina</div>
+      <div class="kpi-val" id="kpi-total">0</div>
+      <div class="kpi-sub">Registrados en curso/paralelo</div>
+    </div>
+    <div class="kpi-card alert">
+      <div class="kpi-label">Alerta Temprana (&lt; 7,00)</div>
+      <div class="kpi-val" id="kpi-alertas">0</div>
+      <div class="kpi-sub">Rango 0,01 a 6,99 (Art. 10 AM 082-A)</div>
+    </div>
+    <div class="kpi-card warn">
+      <div class="kpi-label">Mejora Directa (7,01–8,99)</div>
+      <div class="kpi-val" id="kpi-directa">0</div>
+      <div class="kpi-sub">Sumativa: tope 9,00 pts (Art. 12)</div>
+    </div>
+    <div class="kpi-card ok">
+      <div class="kpi-label">Superan / Cierran Plan</div>
+      <div class="kpi-val" id="kpi-superan">0</div>
+      <div class="kpi-sub">Alcanzan objetivo tras refuerzo</div>
+    </div>
+    <div class="kpi-card alert">
+      <div class="kpi-label">Derivados a DECE / Continúan</div>
+      <div class="kpi-val" id="kpi-dece">0</div>
+      <div class="kpi-sub">Requieren seguimiento psicosocial</div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 1: DATOS Y NÓMINA ==================== -->
+  <section id="tab-datos" class="tab-panel active">
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="badge-step">1.1</span> Datos Informativos de la Institución y Alerta</h2>
+        <span class="pill pill-info">Guardado automático en navegador (Offline)</span>
+      </div>
+      <div class="card-body">
+        <div class="form-grid">
+          <div class="form-group"><label>Institución Educativa</label><input type="text" data-field="institucion" placeholder="Ej. Unidad Educativa Andes College"></div>
+          <div class="form-group"><label>Ciudad / Cantón</label><input type="text" data-field="ciudad" placeholder="Ej. Riobamba"></div>
+          <div class="form-group"><label>Provincia</label><input type="text" data-field="provincia" placeholder="Ej. Chimborazo"></div>
+          <div class="form-group"><label>Distrito Educativo</label><input type="text" data-field="distrito" placeholder="Ej. 06D01"></div>
+          <div class="form-group"><label>Circuito</label><input type="text" data-field="circuito" placeholder="Ej. C01_02"></div>
+          <div class="form-group"><label>Año Lectivo</label><input type="text" data-field="anioLectivo" value="2026 - 2027"></div>
+          <div class="form-group"><label>Docente Responsable</label><input type="text" data-field="docente" placeholder="Apellidos y Nombres"></div>
+          <div class="form-group"><label>Asignatura / Módulo</label><input type="text" data-field="asignatura" placeholder="Ej. Robótica Educativa / Matemática"></div>
+          <div class="form-group">
+            <label>Nivel / Subnivel Educativo</label>
+            <select data-field="nivel" onchange="recalcularTodo()">
+              <option value="Media">EGB Media (5.º a 7.º)</option>
+              <option value="Superior" selected>EGB Superior (8.º a 10.º)</option>
+              <option value="Bachillerato">Bachillerato General / Técnico</option>
+              <option value="Elemental">EGB Elemental (2.º a 4.º - Cualitativo)</option>
+              <option value="Preparatoria">Preparatoria / Inicial (Cualitativo)</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Grado / Curso</label><input type="text" data-field="curso" placeholder="Ej. 10.º EGB"></div>
+          <div class="form-group"><label>Paralelo</label><input type="text" data-field="paralelo" placeholder="Ej. A"></div>
+          <div class="form-group">
+            <label>Jornada / Sección</label>
+            <select data-field="jornada">
+              <option value="Matutina">Matutina</option>
+              <option value="Vespertina">Vespertina</option>
+              <option value="Nocturna">Nocturna</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label># Alerta Temprana</label>
+            <select data-field="numAlerta" onchange="actualizarTextoFinal()">
+              <option value="1">Alerta # 1</option><option value="2">Alerta # 2</option><option value="3">Alerta # 3</option>
+              <option value="4">Alerta # 4</option><option value="5">Alerta # 5</option><option value="6">Alerta # 6</option>
+              <option value="7">Alerta # 7</option><option value="8">Alerta # 8</option><option value="9">Alerta # 9</option>
+              <option value="10">Alerta # 10</option><option value="11">Alerta # 11</option><option value="12">Alerta # 12</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Mes de Reporte</label>
+            <select data-field="mes" onchange="actualizarTextoFinal()">
+              <option>Septiembre</option><option>Octubre</option><option>Noviembre</option><option>Diciembre</option>
+              <option>Enero</option><option>Febrero</option><option>Marzo</option><option>Abril</option>
+              <option>Mayo</option><option>Junio</option><option>Julio</option><option>Agosto</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Tipo de Evaluación Evaluada</label>
+            <select data-field="tipoEvalOrigen" onchange="recalcularTodo()">
+              <option value="formativa">Evaluación Formativa (Aportes / Parcial - Tope 7,00)</option>
+              <option value="sumativa_refuerzo">Evaluación Sumativa con Refuerzo (0,01–6,99 - Tope 7,00)</option>
+              <option value="sumativa_directa">Evaluación Sumativa Mejora Directa (7,01–8,99 - Tope 9,00)</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Fecha Inicio Refuerzo</label><input type="date" data-field="fechaInicio"></div>
+          <div class="form-group"><label>Fecha Término Refuerzo</label><input type="date" data-field="fechaTermino"></div>
+          <div class="form-group"><label>Fecha Generación Informe</label><input type="date" data-field="fechaInforme" id="fechaInforme"></div>
+          <div class="form-group"><label>Docente Tutor/a</label><input type="text" data-field="tutor" placeholder="Nombre del Tutor"></div>
+          <div class="form-group"><label>Profesional DECE</label><input type="text" data-field="dece" placeholder="Nombre Psicólogo/a DECE"></div>
+          <div class="form-group"><label>Director/a de Área / Subnivel</label><input type="text" data-field="directorArea" placeholder="Nombre Coordinador/Director"></div>
+          <div class="form-group"><label>Aprobado por (Rector/Vicerrector)</label><input type="text" data-field="autoridad" placeholder="Nombre Máxima Autoridad"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="badge-step">1.2</span> Nómina de Estudiantes y Cálculo Automático de Calificaciones (Truncado a 2 decimales)</h2>
+        <button class="btn btn-accent btn-sm no-print" onclick="agregarEstudiante()">+ Agregar Estudiante</button>
+      </div>
+      <div class="card-body">
+        <div class="norma-banner">
+          <span><strong>Regla Normativa (Art. 8, 10, 12 y 13 AM 082-A):</strong> Los promedios se calculan con <strong>2 decimales truncados sin redondeo</strong>. En alerta temprana / refuerzo (0,01–6,99), el promedio entre nota inicial y refuerzo tiene un <strong>tope máximo de 7,00 puntos</strong> (si la nota de refuerzo es menor a la inicial, se conserva la calificación inicial).</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:45px;">N°</th>
+                <th>Apellidos y Nombres del Estudiante</th>
+                <th style="width:140px;">Promedio Inicial</th>
+                <th style="width:160px;">Estado / Alerta</th>
+                <th style="width:150px;">Nota Post-Refuerzo</th>
+                <th style="width:165px;">Nota a Consignar</th>
+                <th class="no-print" style="width:70px;">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-nomina"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2: PROGRAMACIÓN Y NOTIFICACIÓN ==================== -->
+  <section id="tab-programacion" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="badge-step">2</span> Programación de Alerta Temprana, Responsables y Notificación a PPFF</h2>
+        <span class="pill pill-danger" id="badge-filtrados-prog">0 estudiantes en ruta</span>
+      </div>
+      <div class="card-body">
+        <p style="font-size:0.82rem; color:var(--muted); margin-bottom:12px;">
+          Esta matriz filtra automáticamente a los estudiantes detectados en <strong>Alerta Temprana (&lt; 7,00)</strong> o marcados manualmente para mejora, permitiendo registrar notificaciones (Estudiante, PPFF, DECE), condición NEE y datos del representante legal.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th rowspan="2">N°</th>
+                <th rowspan="2">Estudiante en Ruta</th>
+                <th rowspan="2">Calif. Inicial</th>
+                <th rowspan="2">Alerta Establecida</th>
+                <th rowspan="2">Responsables</th>
+                <th colspan="3" class="sub-th">Notificación Realizada</th>
+                <th colspan="2" class="sub-th">Estudiante NEE</th>
+                <th rowspan="2">Nombre y Cédula Representante Legal</th>
+                <th rowspan="2">Firma / Constancia Autorización PPFF</th>
+              </tr>
+              <tr>
+                <th class="sub-th">Est.</th>
+                <th class="sub-th">PPFF</th>
+                <th class="sub-th">DECE</th>
+                <th class="sub-th">SÍ</th>
+                <th class="sub-th">NO</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-programacion"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 3: PLANIFICACIÓN DE DESTREZAS ==================== -->
+  <section id="tab-planificacion" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="badge-step">3</span> Planificación de Destrezas Priorizadas y Compromiso de Corresponsabilidad</h2>
+        <button class="btn btn-accent btn-sm no-print" onclick="agregarFilaPlan()">+ Añadir Destreza a Reforzar</button>
+      </div>
+      <div class="card-body">
+        <div class="legal-box">
+          <h4>Acta de Compromiso y Corresponsabilidad del Representante Legal (Art. 5 AM 082-A)</h4>
+          <ol>
+            <li>He recibido y comprendido la comunicación de resultados académicos donde se evidencia el bajo rendimiento académico (calificaciones, notificaciones y evidencias) y acepto haber sido notificado oportunamente.</li>
+            <li>Se me ha notificado el Plan de Refuerzo Pedagógico correspondiente al Protocolo de Detección Temprana de Bajos Desempeños de Aprendizaje, conociendo las destrezas, objetivos, actividades, instrumentos, cronograma y modalidad.</li>
+            <li>Me comprometo junto a mi representado a cumplir las actividades establecidas para el refuerzo y recuperación, brindando seguimiento continuo en el hogar.</li>
+            <li>Acepto que, si mi representado incumple las actividades o no se brinda el seguimiento acordado pese al cumplimiento documentado del docente, las calificaciones se asentarán conforme la evidencia disponible dejando constancia del incumplimiento.</li>
+          </ol>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:40px;">#</th>
+                <th style="min-width:190px;">Destreza con Criterio de Desempeño</th>
+                <th style="min-width:180px;">Objetivo de Aprendizaje</th>
+                <th style="width:145px;">Modalidad</th>
+                <th style="width:145px;">Tipo de Atención</th>
+                <th style="width:105px;">Duración</th>
+                <th style="width:185px;">Estrategia Metodológica</th>
+                <th style="min-width:210px;">Actividad de Refuerzo</th>
+                <th style="min-width:190px;">Evidencia / Producto</th>
+                <th class="no-print" style="width:60px;">Quitar</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-planificacion"></tbody>
+          </table>
+        </div>
+
+        <div class="sig-grid">
+          <div class="sig-box">
+            <div class="sig-line"></div>
+            <div class="sig-role">ELABORADO POR (DOCENTE)</div>
+            <div class="sig-name" id="sig-docente-plan">—</div>
+          </div>
+          <div class="sig-box">
+            <div class="sig-line"></div>
+            <div class="sig-role">REVISADO POR (DIRECTOR ÁREA / SUBNIVEL)</div>
+            <div class="sig-name" id="sig-director-plan">—</div>
+          </div>
+          <div class="sig-box">
+            <div class="sig-line"></div>
+            <div class="sig-role">APROBADO POR (VICERRECTOR / RECTOR)</div>
+            <div class="sig-name" id="sig-autoridad-plan">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Banco de Destrezas Personalizado -->
+    <div class="card no-print">
+      <div class="card-header">
+        <h2>📚 Banco Rápido de Destrezas y Objetivos del Docente (Autocompletado)</h2>
+        <button class="btn btn-outline btn-sm" onclick="agregarBancoDestreza()">+ Nueva Destreza al Banco</button>
+      </div>
+      <div class="card-body">
+        <p style="font-size:0.8rem; color:var(--muted); margin-bottom:10px;">
+          Registre aquí las destrezas y objetivos de su unidad didáctica (equivale a las columnas K y L de la hoja DATOS). Al seleccionarlas arriba, el objetivo se completará automáticamente.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:50px;">N°</th>
+                <th>Código / Descripción de la Destreza</th>
+                <th>Objetivo de Aprendizaje Asociado</th>
+                <th style="width:70px;">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-banco-destrezas"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 4: ASISTENCIA (5 DÍAS) ==================== -->
+  <section id="tab-asistencia" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="badge-step">4</span> Registro de Asistencia al Refuerzo Pedagógico (Cronograma de 5 Días)</h2>
+        <span class="pill pill-info">Instructivo 2026 • Seguimiento de Participación</span>
+      </div>
+      <div class="card-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:45px;">N°</th>
+                <th>Apellidos y Nombres del Estudiante</th>
+                <th style="text-align:center; width:100px;">Día 1</th>
+                <th style="text-align:center; width:100px;">Día 2</th>
+                <th style="text-align:center; width:100px;">Día 3</th>
+                <th style="text-align:center; width:100px;">Día 4</th>
+                <th style="text-align:center; width:100px;">Día 5</th>
+                <th style="text-align:center; width:95px;">% Asist.</th>
+                <th>Observaciones de Ejecución</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-asistencia"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 5: RESULTADOS E INFORME FINAL ==================== -->
+  <section id="tab-resultados" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <h2><span class="badge-step">5</span> Resultado Individual de Avances, Calificación Final y Decisión del Caso</h2>
+      </div>
+      <div class="card-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:40px;">N°</th>
+                <th style="min-width:170px;">Estudiante</th>
+                <th style="min-width:250px;">Informe Individual (Logros, Dificultades y Sugerencias)</th>
+                <th style="width:130px;">Resumen Notas</th>
+                <th style="min-width:230px;">Decisión Final del Caso &amp; Observación</th>
+                <th style="min-width:165px;">Notificación PPFF</th>
+                <th style="min-width:150px;">Derivación DECE</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-resultados"></tbody>
+          </table>
+        </div>
+
+        <div style="margin-top:20px;">
+          <label style="font-weight:700; color:var(--primary); display:block; margin-bottom:6px;">
+            Observaciones Finales Consolidadas de la Ruta de Alerta Temprana (Generación Automática Editable):
+          </label>
+          <textarea id="observaciones-finales" rows="3"></textarea>
+        </div>
+
+        <div class="sig-grid">
+          <div class="sig-box">
+            <div class="sig-line"></div>
+            <div class="sig-role">ELABORADO POR (DOCENTE)</div>
+            <div class="sig-name" id="sig-docente-fin">—</div>
+          </div>
+          <div class="sig-box">
+            <div class="sig-line"></div>
+            <div class="sig-role">REVISADO POR (COORDINADOR / DIRECTOR ÁREA)</div>
+            <div class="sig-name" id="sig-director-fin">—</div>
+          </div>
+          <div class="sig-box">
+            <div class="sig-line"></div>
+            <div class="sig-role">REVISADO / APROBADO (AUTORIDAD INSTITUCIONAL)</div>
+            <div class="sig-name" id="sig-autoridad-fin">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 6: GUÍA NORMATIVA 2026 ==================== -->
+  <section id="tab-normativa" class="tab-panel">
+    <div class="card">
+      <div class="card-header">
+        <h2>⚖️ Síntesis Normativa Vigente en Ecuador (2026) — Evaluación y Mejora de Calificaciones</h2>
+        <span class="pill pill-info">Acuerdo Ministerial Nro. MINEDEC-2026-00082-A (04 oct 2026) &amp; Instructivo 2026</span>
+      </div>
+      <div class="card-body">
+        <div class="mini-grid">
+          <div class="legal-box">
+            <h4>1. Vigencia y Ámbito de Aplicación (Disposición Transitoria Octava)</h4>
+            <p>Deroga el Acuerdo 00031-A de 2024. Rige desde el <strong>1 de septiembre de 2026</strong> para el régimen <strong>Sierra–Amazonía (2026-2027)</strong> y desde el ciclo 2027-2028 para Costa–Galápagos. Es obligatorio para instituciones fiscales y referencial (ajustable vía MIEE) para particulares, fiscomisionales y municipales.</p>
+          </div>
+          <div class="legal-box">
+            <h4>2. Escala Cuantitativa, Truncamiento y Ponderación (Art. 8 y 36)</h4>
+            <p>Escala de <strong>1,00 a 10,00 puntos</strong>. Todos los promedios se calculan a <strong>2 decimales truncados (sin redondeo)</strong>. En instituciones fiscales (EGB Media, Superior y Bachillerato): <strong>70% Evaluación Formativa</strong> (aportes individuales/grupales) y <strong>30% Evaluación Sumativa</strong> (examen/instrumentos + Proyecto Interdisciplinar).</p>
+          </div>
+          <div class="legal-box">
+            <h4>3. Detección Temprana de Bajos Desempeños (Art. 10)</h4>
+            <p>Se activa cuando el estudiante obtiene entre <strong>0,01 y 6,99 puntos</strong> en evaluaciones formativas (o entre <em>E-</em> y <em>C+</em> en Preparatoria/Elemental). Pasos: (1) Analizar evidencias, (2) Notificar a PPFF, (3) Ejecutar refuerzo pedagógico, (4) Promediar con los demás trabajos con <strong>tope de hasta 7,00/10</strong>, (5) Si persiste tras DUA, remitir a evaluación psicopedagógica (UDAI/PIAE) o DECE si hay riesgo psicosocial.</p>
+          </div>
+          <div class="legal-box">
+            <h4>4. Mejora de Calificaciones Sumativas (Arts. 11, 12 y 13)</h4>
+            <p><strong>• Mejora Directa (nota &gt; 7,00 y &lt; 9,00):</strong> Solicitud escrita de PPFF en máximo <strong>2 días hábiles</strong>. Se promedia nota inicial + evaluación adicional con <strong>tope de 9,00 puntos</strong>. Máximo <strong>1 vez por asignatura</strong> y <strong>3 veces en todo el año lectivo</strong>.<br>
+            <strong>• Mejora con Refuerzo (nota 0,01 a 6,99):</strong> Solicitud en 2 días hábiles, refuerzo previo y nueva evaluación dentro de los 5 días posteriores. Promedio con <strong>tope de 7,00 puntos</strong>. Máximo <strong>2 veces por asignatura</strong> y <strong>6 veces en todo el año lectivo</strong>. Si la nota nueva es inferior, se mantiene la inicial.</p>
+          </div>
+          <div class="legal-box">
+            <h4>5. Evaluaciones Anticipadas, Atrasadas y Supletorias (Arts. 17–23)</h4>
+            <p><strong>• Anticipadas:</strong> Solicitud escrita 15 días antes (30 días para finales); respuesta en 4 días.<br>
+            <strong>• Atrasadas justificadas:</strong> Dentro de los 5 días posteriores al retorno (15 días para finales). Sin justificación se registra <strong>1,00 punto</strong>.<br>
+            <strong>• Supletoria (promedio anual 4,01 a 6,99):</strong> Tras 5 días de refuerzo académico obligatorio. La nota máxima aprobatoria que se registra como promedio final es <strong>7,00/10</strong>.</p>
+          </div>
+          <div class="legal-box">
+            <h4>6. Promoción y Repitencia por Subnivel (Arts. 20–27)</h4>
+            <p><strong>• Inicial, Preparatoria y Elemental:</strong> Promoción automática (repitencia excepcional por única vez solo con evaluación psicopedagógica y solicitud/criterio de Junta).<br>
+            <strong>• EGB Media:</strong> Si obtiene &le; 4,00 o no aprueba el supletorio, procede <strong>promoción excepcional</strong> con plan de refuerzo, compromiso escrito de PPFF e informe de Junta de Docentes.<br>
+            <strong>• EGB Superior y Bachillerato:</strong> Repetición directa con <strong>&le; 4,00 puntos</strong> en una o más asignaturas, o tras supletorio con <strong>&le; 6,99 puntos</strong>.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+// ==================== CATÁLOGOS OFICIALES DEL INSTRUCTIVO Y EXCEL ====================
+const CATALOGOS = {
+  logros: [
+    "Mejora significativa en el rendimiento académico.",
+    "Cumple con las actividades del plan de refuerzo pedagógico.",
+    "Demuestra mayor participación y compromiso en clase.",
+    "Aplica las estrategias de aprendizaje sugeridas.",
+    "Muestra avances en la comprensión lectora y en la resolución de actividades.",
+    "Incrementa su autonomía y responsabilidad en el aprendizaje.",
+    "Supera dificultades previas identificadas.",
+    "Evidencia mayor seguridad al expresar ideas y al presentar trabajos o soluciones.",
+    "Mejora su asistencia y puntualidad.",
+    "Refuerza hábitos de estudio y organización personal."
+  ],
+  dificultades: [
+    "Presenta bajo nivel de comprensión lectora y de análisis de textos.",
+    "Tiene dificultades para aplicar estrategias de resolución en actividades académicas.",
+    "No cumple de forma constante con la entrega de tareas o actividades.",
+    "Muestra escasa participación en las instancias de refuerzo pedagógico.",
+    "Presenta bajo nivel de concentración y atención durante las actividades.",
+    "Requiere apoyo en manejo del tiempo, planificación y priorización de tareas.",
+    "Manifiesta desmotivación o inseguridad frente a nuevos aprendizajes.",
+    "Evidencia ausencias frecuentes o inasistencias prolongadas.",
+    "Presenta factores personales o emocionales que afectan su desempeño académico.",
+    "No aplica de manera sostenida las estrategias de refuerzo propuestas.",
+    "Padre de familia no se compromete con el refuerzo académico."
+  ],
+  sugerencias: [
+    "Mantener el plan de refuerzo pedagógico hasta observar una mejora sostenida.",
+    "Reforzar la comprensión lectora y las estrategias de resolución de actividades.",
+    "Implementar tutorías o acompañamientos académicos periódicos (individuales o grupales).",
+    "Diseñar actividades que motiven la participación activa y el pensamiento crítico.",
+    "Fomentar el acompañamiento familiar y la corresponsabilidad en las tareas escolares.",
+    "Coordinar seguimiento con el DECE o servicios de apoyo ante factores psicosociales.",
+    "Promover hábitos de estudio, rutinas y técnicas de organización personal.",
+    "Incorporar materiales visuales, recursos digitales y actividades prácticas complementarias.",
+    "Ajustar las estrategias didácticas al ritmo y estilo de aprendizaje del estudiante.",
+    "Evaluar la necesidad de una valoración psicopedagógica si no se observan avances significativos."
+  ],
+  decisiones: [
+    {
+      id: "cerrar",
+      label: "Cerrar el plan (Supera dificultades)",
+      desc: "Con mejora significativa y sostenida; se notifica al padre. Se registra promedio truncado y se actualiza solo si supera la nota anterior; no procede informar a DECE."
+    },
+    {
+      id: "continuar",
+      label: "Continuar con el refuerzo (Persiste sin avance suficiente)",
+      desc: "Sin mejora suficiente; se notifica al padre y, si persiste sin avances, también a DECE y autoridades. Se conserva la mayor calificación obtenida."
+    },
+    {
+      id: "dece",
+      label: "Derivar a DECE / Activar rutas",
+      desc: "Ante riesgo psicosocial, inasistencias reiteradas o falta de seguimiento; se notifica al padre y se informa a DECE y autoridades."
+    }
+  ],
+  observacionesNota: [
+    "Cumple el refuerzo académico y mejora su calificación.",
+    "Participa activamente en el refuerzo y logra mejorar.",
+    "Finaliza el refuerzo con avances evidentes y mejora su nota.",
+    "Asiste al refuerzo, pero no logra mejorar la calificación.",
+    "Cumple parcialmente el refuerzo, sin evidenciar mejora.",
+    "No cumple el plan de refuerzo, mantiene la calificación.",
+    "No asiste al refuerzo, por tanto no procede mejora.",
+    "Solicita mejora, pero no completa el refuerzo académico.",
+    "Rinde la mejora directa y obtiene una nota superior.",
+    "Efectúa la mejora directa, pero no supera la nota previa."
+  ],
+  modalidades: ["Presencial", "Virtual - Sincrónica", "Virtual - Asincrónica"],
+  tiposAtencion: ["Tutoría individual", "Tutoría grupal", "Estudio autodirigido"],
+  duraciones: ["1 día", "2 días", "3 días", "4 días", "5 días"],
+  estrategias: {
+    "1. Enseñanza directa": [
+      { act: "Realiza una mini-lección guiada en la que el docente explica nuevamente el tema con ejemplos prácticos y el estudiante aplica el procedimiento paso a paso.", ev: "Hoja breve de ejercicios completada y corregida (foto/PDF) + checklist de pasos marcados." },
+      { act: "Desarrolla una hoja de repaso estructurada con ejercicios progresivos, iniciando con ejemplos resueltos y finalizando con aplicaciones propias.", ev: "Hoja resuelta completa con correcciones del docente (foto o PDF)." },
+      { act: "Participa en una sesión de revisión personalizada, donde el docente aclara dudas específicas y ofrece pautas concretas para mejorar el desempeño.", ev: "Registro/bitácora de sesión con dudas abordadas y pautas (captura o acta breve)." },
+      { act: "Completa un resumen gráfico o conceptual sobre el tema, con apoyo del docente y uso de esquemas, cuadros o mapas sencillos.", ev: "Esquema/mapa/cuadro final del estudiante (foto/archivo PDF)." },
+      { act: "Escucha y analiza una explicación audiovisual (video breve o animación) y responde preguntas de comprensión guiadas por el docente.", ev: "Cuestionario de comprensión respondido o ficha de ideas clave del video." }
+    ],
+    "2. Práctica guiada": [
+      { act: "Realiza una serie corta de ejercicios o problemas con la supervisión del docente, quien retroalimenta en tiempo real cada respuesta.", ev: "Hoja/captura con ítems resueltos y correcciones evidenciadas." },
+      { act: "Participa en una actividad práctica paso a paso, donde cada estudiante explica su procedimiento y compara resultados con el grupo.", ev: "Registro del procedimiento u hoja con resultado final." },
+      { act: "Resuelve un reto o caso práctico con apoyo de materiales o recursos digitales, explicando el razonamiento utilizado.", ev: "Entregable con solución y breve justificación (doc/PDF) o foto del producto." },
+      { act: "Desarrolla una ficha de autoevaluación en la que compara sus respuestas con un modelo correcto y anota sus errores más comunes.", ev: "Ficha completa de autoevaluación + lista de errores frecuentes." },
+      { act: "Completa una actividad de aplicación inmediata: usa lo aprendido en una situación real o simulada dentro del aula.", ev: "Producto/registro de desempeño (foto, checklist de observación o captura de plataforma)." }
+    ],
+    "3. Discusión dirigida": [
+      { act: "Participa en una conversación guiada donde se analizan errores frecuentes y se proponen estrategias para corregirlos.", ev: "Acta/minuta con errores detectados y estrategias acordadas." },
+      { act: "Expone sus ideas o procedimientos ante el grupo y recibe retroalimentación colectiva sobre la claridad y exactitud de su explicación.", ev: "Rúbrica de exposición completada + foto de diapositiva/afiche o enlace al archivo." },
+      { act: "Argumenta su respuesta o postura frente a un problema, aplicando razonamiento lógico y respetando las opiniones de otros compañeros.", ev: "Texto breve o audio (1–2 min) con postura y evidencias utilizadas." },
+      { act: "Responde una serie de preguntas orientadoras que ayudan a conectar el tema con la vida cotidiana o con aprendizajes previos.", ev: "Hoja/captura con respuestas a 5–7 preguntas." },
+      { act: "Colabora en una lluvia de ideas o debate corto para identificar causas y soluciones a una dificultad académica común.", ev: "Acta con causas y soluciones priorizadas (lista de acuerdos)." }
+    ],
+    "4. Aprendizaje Basado en Problemas (ABP)": [
+      { act: "Enfrenta un caso o situación real que requiere aplicar los contenidos estudiados para encontrar una solución sustentada.", ev: "Informe de solución (1 página) con procedimiento y respuesta final." },
+      { act: "Trabaja en pequeños grupos para analizar una situación problemática, formular hipótesis y presentar conclusiones con evidencia.", ev: "Matriz/cuadro de análisis y conclusiones con evidencias (PDF/foto)." },
+      { act: "Diseña una estrategia de resolución paso a paso, aplicando conocimientos y habilidades vistas en clase.", ev: "Plan/diagrama de pasos propuesto (plantilla completa)." }
+    ],
+    "5. Aprendizaje Basado en Proyectos (ABProyectos)": [
+      { act: "Desarrolla un proyecto breve que relacione el tema con un contexto real (por ejemplo: elaborar un afiche, infografía, experimento o presentación).", ev: "Producto final (afiche/infografía/experimento/presentación) con foto/archivo." },
+      { act: "Crea un producto tangible o digital que demuestre la aplicación práctica del aprendizaje reforzado.", ev: "Archivo exportado o foto del producto + rúbrica aplicada." }
+    ],
+    "6. Aprendizaje Basado en Experiencias": [
+      { act: "Participa en una actividad vivencial o experimento sencillo para observar un fenómeno y explicar lo que ocurre.", ev: "Tabla de observación completada + conclusión + foto del montaje." },
+      { act: "Aplica lo aprendido en una situación cotidiana o práctica doméstica, registrando el resultado con foto o nota.", ev: "Foto del antes/después o nota que describa la aplicación y resultado." }
+    ],
+    "7. Estudio autodirigido": [
+      { act: "Completa una guía de repaso o cuestionario en casa, con tiempo definido y espacio para autoevaluar su progreso.", ev: "Guía resuelta + autoevaluación (clave o checklist)." },
+      { act: "Usa una plataforma digital educativa para reforzar el tema y toma captura de sus resultados.", ev: "Capturas de progreso/resultados del módulo trabajado." }
+    ],
+    "8. Metacognición y hábitos de estudio": [
+      { act: "Escribe un breve texto tipo 'Hoy aprendí…' donde identifique su logro, su error y su plan de mejora.", ev: "Entrada en diario con los tres apartados (logro, error, acción de mejora)." },
+      { act: "Organiza su plan de estudio semanal, asignando tiempos para repaso, lectura y descanso.", ev: "Plan/agenda (plantilla SMART) con bloques y tiempos definidos." }
+    ]
+  }
+};
+
+// ==================== ESTADO DE LA APLICACIÓN ====================
+const STORAGE_KEY = 'rat_ecuador_2026_v1';
+let state = {
+  meta: {
+    institucion: '', ciudad: '', provincia: '', distrito: '', circuito: '',
+    anioLectivo: '2026 - 2027', docente: '', asignatura: '', nivel: 'Superior',
+    curso: '', paralelo: '', jornada: 'Matutina', numAlerta: '1', mes: 'Octubre',
+    tipoEvalOrigen: 'formativa', fechaInicio: '', fechaTermino: '',
+    fechaInforme: new Date().toISOString().slice(0, 10),
+    tutor: '', dece: '', directorArea: '', autoridad: '',
+    obsFinalesManual: ''
+  },
+  estudiantes: [],
+  planificacion: [],
+  bancoDestrezas: [
+    { destreza: 'M.4.1.10. Resolver ecuaciones de primer grado con una incógnita en Z en la solución de problemas.', objetivo: 'O.M.4.2. Reconocer y aplicar las propiedades conmutativa, asociativa y distributiva para la resolución de problemas.' },
+    { destreza: 'LL.4.3.2. Construir significados implícitos al inferir el tema, el punto de vista del autor, las motivaciones y argumentos de un texto.', objetivo: 'O.LL.4.6. Leer de manera autónoma textos no literarios con fines de recreación, información y aprendizaje.' }
+  ]
+};
+
+// ==================== FUNCIONES MATEMÁTICAS NORMATIVAS ====================
+// Truncamiento estricto a 2 decimales sin redondeo (Art. 8 AM 082-A)
+function trunc2(num) {
+  if (num === null || num === undefined || isNaN(num)) return null;
+  return Math.trunc(Number(num) * 100) / 100;
+}
+
+function fmt(num) {
+  if (num === null || num === undefined || isNaN(num)) return '—';
+  return trunc2(num).toFixed(2).replace('.', ',');
+}
+
+function calcularNotaConsignar(inicial, refuerzo, tipoEval) {
+  const ini = parseFloat(inicial);
+  const ref = parseFloat(refuerzo);
+  if (isNaN(ini)) return { nota: null, estado: 'Sin nota', clase: 'pill-info', entraRuta: false };
+
+  // Evaluar si entra en Ruta de Alerta Temprana (< 7,00) o Mejora Directa (7,01 - 8,99)
+  let entraRuta = false;
+  let estado = 'Alcanza aprendizaje (≥ 7,00)';
+  let clase = 'pill-ok';
+
+  if (ini < 7.00) {
+    entraRuta = true;
+    estado = ini <= 4.00 ? 'Alerta Crítica (≤ 4,00)' : 'Ruta Bajo Desempeño (< 7,00)';
+    clase = 'pill-danger';
+  } else if (tipoEval === 'sumativa_directa' && ini > 7.00 && ini < 9.00) {
+    entraRuta = true;
+    estado = 'Mejora Directa (7,01–8,99)';
+    clase = 'pill-warn';
+  }
+
+  if (isNaN(ref)) {
+    return { nota: null, estado, clase, entraRuta };
+  }
+
+  // Si nota de refuerzo/mejora es menor que la inicial, se conserva la inicial (Tablas 28 y 33 Instructivo 2026)
+  if (ref <= ini) {
+    return { nota: trunc2(ini), estado, clase, entraRuta };
+  }
+
+  const prom = trunc2((ini + ref) / 2);
+
+  // Tope normativo según tipo de evaluación:
+  // - Formativa / Alerta temprana (Art. 10.4): hasta 7,00
+  // - Sumativa con refuerzo 0,01–6,99 (Art. 13): hasta 7,00
+  // - Sumativa mejora directa 7,01–8,99 (Art. 12): hasta 9,00
+  let tope = 7.00;
+  if (tipoEval === 'sumativa_directa' && ini > 7.00 && ini < 9.00) {
+    tope = 9.00;
+  }
+
+  const finalNota = ini < tope ? Math.min(prom, tope) : trunc2(ini);
+  return { nota: finalNota, estado, clase, entraRuta };
+}
+
+// ==================== PERSISTENCIA LOCAL ====================
+function guardarEstado() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (e) { console.warn('No se pudo guardar en localStorage', e); }
+}
+
+function cargarEstado() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      state = { ...state, ...parsed, meta: { ...state.meta, ...(parsed.meta || {}) } };
+    }
+  } catch (e) { console.warn('Error cargando estado', e); }
+}
+
+// ==================== NAVEGACIÓN DE PESTAÑAS ====================
+function switchTab(tabId, btn) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(tabId).classList.add('active');
+  btn.classList.add('active');
+}
+
+// ==================== SINCRONIZACIÓN DE METADATOS ====================
+function bindMetaInputs() {
+  document.querySelectorAll('[data-field]').forEach(el => {
+    const key = el.getAttribute('data-field');
+    if (state.meta[key] !== undefined) el.value = state.meta[key];
+    el.addEventListener('input', () => {
+      state.meta[key] = el.value;
+      actualizarFirmas();
+      actualizarTextoFinal();
+      guardarEstado();
+    });
+  });
+  actualizarFirmas();
+}
+
+function actualizarFirmas() {
+  const doc = state.meta.docente || '—';
+  const dir = state.meta.directorArea || '—';
+  const aut = state.meta.autoridad || '—';
+  ['sig-docente-plan', 'sig-docente-fin'].forEach(id => document.getElementById(id).textContent = doc);
+  ['sig-director-plan', 'sig-director-fin'].forEach(id => document.getElementById(id).textContent = dir);
+  ['sig-autoridad-plan', 'sig-autoridad-fin'].forEach(id => document.getElementById(id).textContent = aut);
+}
+
+// ==================== GESTIÓN DE ESTUDIANTES ====================
+function nuevoEstudianteObj(nombre = '', inicial = '', refuerzo = '') {
+  return {
+    id: 'est_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    nombre,
+    inicial,
+    refuerzo,
+    notifEst: true,
+    notifPPFF: true,
+    notifDECE: false,
+    nee: 'NO',
+    repNombreCI: '',
+    repFirmaConstancia: 'Notificado / Compromiso firmado',
+    asistencia: [false, false, false, false, false],
+    obsAsistencia: '',
+    logro: CATALOGOS.logros[0],
+    dificultad: CATALOGOS.dificultades[1],
+    sugerencia: CATALOGOS.sugerencias[0],
+    decision: 'cerrar',
+    obsNota: CATALOGOS.observacionesNota[0],
+    ppffNotifFinal: ''
+  };
+}
+
+function agregarEstudiante() {
+  state.estudiantes.push(nuevoEstudianteObj());
+  renderTodo();
+  guardarEstado();
+}
+
+function eliminarEstudiante(id) {
+  state.estudiantes = state.estudiantes.filter(e => e.id !== id);
+  renderTodo();
+  guardarEstado();
+}
+
+function updateEst(id, field, value) {
+  const est = state.estudiantes.find(e => e.id === id);
+  if (!est) return;
+  est[field] = value;
+  recalcularTodo(false);
+  guardarEstado();
+}
+
+function updateAsist(id, idx, checked) {
+  const est = state.estudiantes.find(e => e.id === id);
+  if (!est) return;
+  est.asistencia[idx] = checked;
+  recalcularTodo(false);
+  guardarEstado();
+}
+
+// ==================== GESTIÓN DE PLANIFICACIÓN Y BANCO ====================
+function agregarFilaPlan() {
+  const defEst = Object.keys(CATALOGOS.estrategias)[0];
+  const defAct = CATALOGOS.estrategias[defEst][0];
+  state.planificacion.push({
+    id: 'plan_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    destreza: state.bancoDestrezas[0]?.destreza || '',
+    objetivo: state.bancoDestrezas[0]?.objetivo || '',
+    modalidad: 'Presencial',
+    tipoAtencion: 'Tutoría grupal',
+    duracion: '5 días',
+    estrategia: defEst,
+    actividad: defAct.act,
+    evidencia: defAct.ev
+  });
+  renderPlanificacion();
+  guardarEstado();
+}
+
+function eliminarFilaPlan(id) {
+  state.planificacion = state.planificacion.filter(p => p.id !== id);
+  renderPlanificacion();
+  guardarEstado();
+}
+
+function updatePlan(id, field, value) {
+  const row = state.planificacion.find(p => p.id === id);
+  if (!row) return;
+  row[field] = value;
+
+  if (field === 'destreza') {
+    const found = state.bancoDestrezas.find(b => b.destreza === value);
+    if (found) row.objetivo = found.objetivo;
+    renderPlanificacion();
+  } else if (field === 'estrategia') {
+    const items = CATALOGOS.estrategias[value] || [];
+    if (items.length > 0) {
+      row.actividad = items[0].act;
+      row.evidencia = items[0].ev;
+    }
+    renderPlanificacion();
+  } else if (field === 'actividad') {
+    const items = CATALOGOS.estrategias[row.estrategia] || [];
+    const found = items.find(i => i.act === value);
+    if (found) row.evidencia = found.ev;
+    renderPlanificacion();
+  }
+  guardarEstado();
+}
+
+function agregarBancoDestreza() {
+  state.bancoDestrezas.push({ destreza: '', objetivo: '' });
+  renderBancoDestrezas();
+  guardarEstado();
+}
+
+function eliminarBancoDestreza(idx) {
+  state.bancoDestrezas.splice(idx, 1);
+  renderBancoDestrezas();
+  renderPlanificacion();
+  guardarEstado();
+}
+
+function updateBancoDestreza(idx, field, value) {
+  state.bancoDestrezas[idx][field] = value;
+  renderPlanificacion();
+  guardarEstado();
+}
+
+// ==================== RENDERIZADO DE TABLAS ====================
+function renderNomina() {
+  const tbody = document.getElementById('tbody-nomina');
+  tbody.innerHTML = '';
+  const tipoEval = state.meta.tipoEvalOrigen;
+
+  state.estudiantes.forEach((est, idx) => {
+    const calc = calcularNotaConsignar(est.inicial, est.refuerzo, tipoEval);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="font-weight:700; text-align:center;">${idx + 1}</td>
+      <td><input type="text" value="${escapeHtml(est.nombre)}" placeholder="Apellidos y Nombres" oninput="updateEst('${est.id}', 'nombre', this.value)"></td>
+      <td style="text-align:center;"><input type="number" step="0.01" min="0" max="10" class="num-input" value="${est.inicial}" placeholder="0.00" oninput="updateEst('${est.id}', 'inicial', this.value)"></td>
+      <td><span class="pill ${calc.clase}" id="st_${est.id}">${calc.estado}</span></td>
+      <td style="text-align:center;"><input type="number" step="0.01" min="0" max="10" class="num-input" value="${est.refuerzo}" placeholder="0.00" oninput="updateEst('${est.id}', 'refuerzo', this.value)"></td>
+      <td style="text-align:center;"><span class="readonly-box" id="fin_${est.id}">${fmt(calc.nota)}</span></td>
+      <td class="no-print" style="text-align:center;"><button class="btn btn-danger" onclick="eliminarEstudiante('${est.id}')">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderDependientes() {
+  const tipoEval = state.meta.tipoEvalOrigen;
+  const enRuta = state.estudiantes.filter(e => calcularNotaConsignar(e.inicial, e.refuerzo, tipoEval).entraRuta);
+
+  document.getElementById('badge-filtrados-prog').textContent = `${enRuta.length} estudiante(s) en ruta`;
+
+  // 2. Programación
+  const tbProg = document.getElementById('tbody-programacion');
+  tbProg.innerHTML = '';
+  if (enRuta.length === 0) {
+    tbProg.innerHTML = `<tr><td colspan="12" style="text-align:center; color:var(--muted); padding:18px;">No hay estudiantes con calificación inferior a 7,00 (o en rango de mejora) en la nómina actual.</td></tr>`;
+  } else {
+    enRuta.forEach((est, idx) => {
+      const calc = calcularNotaConsignar(est.inicial, est.refuerzo, tipoEval);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="text-align:center; font-weight:700;">${idx + 1}</td>
+        <td style="font-weight:600;">${escapeHtml(est.nombre || 'Sin nombre')}</td>
+        <td style="text-align:center; font-weight:700; color:var(--danger);">${fmt(est.inicial)}</td>
+        <td><span class="pill ${calc.clase}">${calc.estado}</span></td>
+        <td style="font-size:0.75rem;">Estudiante, representante y docente</td>
+        <td style="text-align:center;"><input type="checkbox" ${est.notifEst ? 'checked' : ''} onchange="updateEst('${est.id}', 'notifEst', this.checked)"></td>
+        <td style="text-align:center;"><input type="checkbox" ${est.notifPPFF ? 'checked' : ''} onchange="updateEst('${est.id}', 'notifPPFF', this.checked)"></td>
+        <td style="text-align:center;"><input type="checkbox" ${est.notifDECE ? 'checked' : ''} onchange="updateEst('${est.id}', 'notifDECE', this.checked)"></td>
+        <td style="text-align:center;"><input type="radio" name="nee_${est.id}" ${est.nee === 'SI' ? 'checked' : ''} onchange="updateEst('${est.id}', 'nee', 'SI')"></td>
+        <td style="text-align:center;"><input type="radio" name="nee_${est.id}" ${est.nee !== 'SI' ? 'checked' : ''} onchange="updateEst('${est.id}', 'nee', 'NO')"></td>
+        <td><input type="text" value="${escapeHtml(est.repNombreCI)}" placeholder="Nombre y C.I. PPFF" oninput="updateEst('${est.id}', 'repNombreCI', this.value)"></td>
+        <td><input type="text" value="${escapeHtml(est.repFirmaConstancia)}" placeholder="Constancia / Medio" oninput="updateEst('${est.id}', 'repFirmaConstancia', this.value)"></td>
+      `;
+      tbProg.appendChild(tr);
+    });
+  }
+
+  // 4. Asistencia
+  const tbAsist = document.getElementById('tbody-asistencia');
+  tbAsist.innerHTML = '';
+  if (enRuta.length === 0) {
+    tbAsist.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--muted); padding:18px;">Sin estudiantes asignados a sesiones de refuerzo.</td></tr>`;
+  } else {
+    enRuta.forEach((est, idx) => {
+      const dias = est.asistencia.filter(Boolean).length;
+      const pct = Math.round((dias / 5) * 100);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="text-align:center; font-weight:700;">${idx + 1}</td>
+        <td style="font-weight:600;">${escapeHtml(est.nombre || 'Sin nombre')}</td>
+        ${[0,1,2,3,4].map(d => `
+          <td style="text-align:center;">
+            <label class="chk-label"><input type="checkbox" ${est.asistencia[d] ? 'checked' : ''} onchange="updateAsist('${est.id}', ${d}, this.checked)"> Asistió</label>
+          </td>
+        `).join('')}
+        <td style="text-align:center;"><span class="pill ${pct >= 80 ? 'pill-ok' : 'pill-warn'}">${pct}% (${dias}/5)</span></td>
+        <td><input type="text" value="${escapeHtml(est.obsAsistencia)}" placeholder="Novedades de asistencia..." oninput="updateEst('${est.id}', 'obsAsistencia', this.value)"></td>
+      `;
+      tbAsist.appendChild(tr);
+    });
+  }
+
+  // 5. Resultados Finales
+  const tbRes = document.getElementById('tbody-resultados');
+  tbRes.innerHTML = '';
+  if (enRuta.length === 0) {
+    tbRes.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--muted); padding:18px;">Sin registros en ruta de bajo desempeño.</td></tr>`;
+  } else {
+    enRuta.forEach((est, idx) => {
+      const calc = calcularNotaConsignar(est.inicial, est.refuerzo, tipoEval);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="text-align:center; font-weight:700;">${idx + 1}</td>
+        <td>
+          <div style="font-weight:700;">${escapeHtml(est.nombre || 'Sin nombre')}</div>
+          <div style="font-size:0.74rem; color:var(--muted); margin-top:4px;">NEE: <strong>${est.nee}</strong></div>
+        </td>
+        <td>
+          <div style="display:flex; flex-direction:column; gap:5px;">
+            <div><span style="font-size:0.72rem; font-weight:700; color:var(--success);">Logro:</span>
+              <select onchange="updateEst('${est.id}', 'logro', this.value)">
+                ${CATALOGOS.logros.map(l => `<option value="${escapeHtml(l)}" ${est.logro === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+              </select>
+            </div>
+            <div><span style="font-size:0.72rem; font-weight:700; color:var(--danger);">Dificultad:</span>
+              <select onchange="updateEst('${est.id}', 'dificultad', this.value)">
+                ${CATALOGOS.dificultades.map(d => `<option value="${escapeHtml(d)}" ${est.dificultad === d ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
+              </select>
+            </div>
+            <div><span style="font-size:0.72rem; font-weight:700; color:var(--primary);">Sugerencia:</span>
+              <select onchange="updateEst('${est.id}', 'sugerencia', this.value)">
+                ${CATALOGOS.sugerencias.map(s => `<option value="${escapeHtml(s)}" ${est.sugerencia === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </td>
+        <td style="font-size:0.78rem;">
+          <div>Inicial: <strong>${fmt(est.inicial)}</strong></div>
+          <div>Refuerzo: <strong>${fmt(est.refuerzo)}</strong></div>
+          <div style="margin-top:4px; padding-top:4px; border-top:1px solid #CBD5E1; color:var(--primary);">
+            Final: <strong style="font-size:0.95rem;">${fmt(calc.nota)}</strong>
+          </div>
+        </td>
+        <td>
+          <select style="margin-bottom:5px; font-weight:600;" onchange="updateEst('${est.id}', 'decision', this.value)">
+            ${CATALOGOS.decisiones.map(dec => `<option value="${dec.id}" ${est.decision === dec.id ? 'selected' : ''}>${dec.label}</option>`).join('')}
+          </select>
+          <select onchange="updateEst('${est.id}', 'obsNota', this.value)">
+            ${CATALOGOS.observacionesNota.map(o => `<option value="${escapeHtml(o)}" ${est.obsNota === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+          </select>
+        </td>
+        <td>
+          <div style="font-size:0.74rem; color:var(--muted);">${escapeHtml(est.repNombreCI || 'Sin representante')}</div>
+          <input type="text" style="margin-top:4px;" value="${escapeHtml(est.ppffNotifFinal)}" placeholder="Fecha/Firma PPFF" oninput="updateEst('${est.id}', 'ppffNotifFinal', this.value)">
+        </td>
+        <td style="font-size:0.76rem;">
+          ${(est.decision === 'dece' || est.decision === 'continuar')
+            ? `<span class="pill pill-danger">Escalado DECE</span><div style="margin-top:4px;">Resp: <strong>${escapeHtml(state.meta.dece || 'Por asignar')}</strong></div>`
+            : `<span class="pill pill-ok">No requiere DECE</span>`}
+        </td>
+      `;
+      tbRes.appendChild(tr);
+    });
+  }
+}
+
+function renderPlanificacion() {
+  const tbody = document.getElementById('tbody-planificacion');
+  tbody.innerHTML = '';
+
+  state.planificacion.forEach((row, idx) => {
+    const acts = CATALOGOS.estrategias[row.estrategia] || [];
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="text-align:center; font-weight:700;">${idx + 1}</td>
+      <td>
+        <select style="margin-bottom:4px;" onchange="updatePlan('${row.id}', 'destreza', this.value)">
+          <option value="">-- Seleccionar del banco --</option>
+          ${state.bancoDestrezas.map(b => `<option value="${escapeHtml(b.destreza)}" ${row.destreza === b.destreza ? 'selected' : ''}>${escapeHtml(b.destreza.slice(0, 75))}${b.destreza.length > 75 ? '...' : ''}</option>`).join('')}
+        </select>
+        <textarea oninput="updatePlan('${row.id}', 'destreza', this.value)" placeholder="Destreza priorizada...">${escapeHtml(row.destreza)}</textarea>
+      </td>
+      <td><textarea oninput="updatePlan('${row.id}', 'objetivo', this.value)" placeholder="Objetivo de aprendizaje...">${escapeHtml(row.objetivo)}</textarea></td>
+      <td>
+        <select onchange="updatePlan('${row.id}', 'modalidad', this.value)">
+          ${CATALOGOS.modalidades.map(m => `<option value="${m}" ${row.modalidad === m ? 'selected' : ''}>${m}</option>`).join('')}
+        </select>
+      </td>
+      <td>
+        <select onchange="updatePlan('${row.id}', 'tipoAtencion', this.value)">
+          ${CATALOGOS.tiposAtencion.map(t => `<option value="${t}" ${row.tipoAtencion === t ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </td>
+      <td>
+        <select onchange="updatePlan('${row.id}', 'duracion', this.value)">
+          ${CATALOGOS.duraciones.map(d => `<option value="${d}" ${row.duracion === d ? 'selected' : ''}>${d}</option>`).join('')}
+        </select>
+      </td>
+      <td>
+        <select onchange="updatePlan('${row.id}', 'estrategia', this.value)">
+          ${Object.keys(CATALOGOS.estrategias).map(e => `<option value="${escapeHtml(e)}" ${row.estrategia === e ? 'selected' : ''}>${escapeHtml(e)}</option>`).join('')}
+        </select>
+      </td>
+      <td>
+        <select style="margin-bottom:4px;" onchange="updatePlan('${row.id}', 'actividad', this.value)">
+          ${acts.map(a => `<option value="${escapeHtml(a.act)}" ${row.actividad === a.act ? 'selected' : ''}>${escapeHtml(a.act.slice(0, 65))}...</option>`).join('')}
+        </select>
+        <textarea oninput="updatePlan('${row.id}', 'actividad', this.value)">${escapeHtml(row.actividad)}</textarea>
+      </td>
+      <td><textarea oninput="updatePlan('${row.id}', 'evidencia', this.value)">${escapeHtml(row.evidencia)}</textarea></td>
+      <td class="no-print" style="text-align:center;"><button class="btn btn-danger" onclick="eliminarFilaPlan('${row.id}')">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderBancoDestrezas() {
+  const tbody = document.getElementById('tbody-banco-destrezas');
+  tbody.innerHTML = '';
+  state.bancoDestrezas.forEach((b, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="text-align:center; font-weight:700;">${idx + 1}</td>
+      <td><textarea rows="2" oninput="updateBancoDestreza(${idx}, 'destreza', this.value)" placeholder="Código y texto de destreza...">${escapeHtml(b.destreza)}</textarea></td>
+      <td><textarea rows="2" oninput="updateBancoDestreza(${idx}, 'objetivo', this.value)" placeholder="Objetivo asociado...">${escapeHtml(b.objetivo)}</textarea></td>
+      <td style="text-align:center;"><button class="btn btn-danger" onclick="eliminarBancoDestreza(${idx})">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+// ==================== RECÁLCULO GLOBAL Y KPIs ====================
+function recalcularTodo(fullRender = true) {
+  const tipoEval = state.meta.tipoEvalOrigen;
+  let total = state.estudiantes.filter(e => e.nombre.trim() !== '' || e.inicial !== '').length;
+  let alertas = 0;
+  let directas = 0;
+  let superan = 0;
+  let dece = 0;
+
+  state.estudiantes.forEach(est => {
+    const calc = calcularNotaConsignar(est.inicial, est.refuerzo, tipoEval);
+    const ini = parseFloat(est.inicial);
+    if (!isNaN(ini) && ini < 7.00) alertas++;
+    if (!isNaN(ini) && ini > 7.00 && ini < 9.00) directas++;
+
+    if (calc.entraRuta) {
+      if (est.decision === 'cerrar') superan++;
+      if (est.decision === 'dece' || est.decision === 'continuar') dece++;
+    }
+
+    const stEl = document.getElementById('st_' + est.id);
+    const finEl = document.getElementById('fin_' + est.id);
+    if (stEl) {
+      stEl.className = 'pill ' + calc.clase;
+      stEl.textContent = calc.estado;
+    }
+    if (finEl) finEl.textContent = fmt(calc.nota);
+  });
+
+  document.getElementById('kpi-total').textContent = total;
+  document.getElementById('kpi-alertas').textContent = alertas;
+  document.getElementById('kpi-directa').textContent = directas;
+  document.getElementById('kpi-superan').textContent = superan;
+  document.getElementById('kpi-dece').textContent = dece;
+
+  if (fullRender) {
+    renderNomina();
+  }
+  renderDependientes();
+  actualizarTextoFinal(alertas, dece, superan);
+}
+
+function actualizarTextoFinal(alertasParam, deceParam, superanParam) {
+  const tipoEval = state.meta.tipoEvalOrigen;
+  const enRuta = state.estudiantes.filter(e => calcularNotaConsignar(e.inicial, e.refuerzo, tipoEval).entraRuta);
+  const alertas = alertasParam !== undefined ? alertasParam : state.estudiantes.filter(e => parseFloat(e.inicial) < 7).length;
+  const dece = deceParam !== undefined ? deceParam : enRuta.filter(e => e.decision === 'dece' || e.decision === 'continuar').length;
+  const superan = superanParam !== undefined ? superanParam : enRuta.filter(e => e.decision === 'cerrar').length;
+
+  const num = state.meta.numAlerta || '1';
+  const mes = state.meta.mes || 'Octubre';
+  const texto = `En la presente Alerta de bajo desempeño académico # ${num} correspondiente al mes de ${mes} se han detectado ${alertas} caso(s) de estudiantes con calificación inferior a 7,00; posterior a la ejecución del refuerzo pedagógico, se derivan al DECE y se comunican a las autoridades ${dece} caso(s) de estudiantes cuyas causas se detallan en el informe individual; adicionalmente, se cierra el plan y superan las dificultades ${superan} estudiante(s), quienes lograron alcanzar los objetivos de aprendizaje previstos conforme el Acuerdo Ministerial Nro. MINEDEC-2026-00082-A.`;
+  document.getElementById('observaciones-finales').value = texto;
+}
+
+function renderTodo() {
+  renderNomina();
+  renderPlanificacion();
+  renderBancoDestrezas();
+  recalcularTodo(false);
+}
+
+// ==================== UTILIDADES: DEMO, EXPORTAR, IMPORTAR, LIMPIAR ====================
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function cargarDemo() {
+  state.meta = {
+    institucion: 'Unidad Educativa Andes College',
+    ciudad: 'Riobamba',
+    provincia: 'Chimborazo',
+    distrito: '06D01',
+    circuito: 'C01_02',
+    anioLectivo: '2026 - 2027',
+    docente: 'Ing. Juan Carlos Montenegro',
+    asignatura: 'Robótica Educativa / Matemática',
+    nivel: 'Superior',
+    curso: '10.º EGB',
+    paralelo: 'A',
+    jornada: 'Matutina',
+    numAlerta: '1',
+    mes: 'Octubre',
+    tipoEvalOrigen: 'formativa',
+    fechaInicio: '2026-10-12',
+    fechaTermino: '2026-10-16',
+    fechaInforme: '2026-10-19',
+    tutor: 'Ing. Juan Carlos Montenegro',
+    dece: 'Psc. María Fernanda López',
+    directorArea: 'Lic. Carlos Andrade',
+    autoridad: 'Mgs. Patricia Villacís',
+    obsFinalesManual: ''
+  };
+
+  state.estudiantes = [
+    { ...nuevoEstudianteObj('ALVARADO GÓMEZ MATEO SEBASTIÁN', '5.80', '8.50'), repNombreCI: 'Gómez Ana - 0603451289', asistencia: [true,true,true,true,true], decision: 'cerrar', obsNota: CATALOGOS.observacionesNota[0] },
+    { ...nuevoEstudianteObj('BENÍTEZ PAREDES CAMILA VALERIA', '8.40', '9.00'), repNombreCI: 'Paredes Luis - 0602987412', asistencia: [true,true,true,true,true], decision: 'cerrar', obsNota: CATALOGOS.observacionesNota[8] },
+    { ...nuevoEstudianteObj('CÁRDENAS VERA JOSÉ ALEJANDRO', '4.20', '6.10'), repNombreCI: 'Vera Carmen - 0604123987', asistencia: [true,true,false,true,false], decision: 'dece', obsNota: CATALOGOS.observacionesNota[4], obsAsistencia: 'Dos inasistencias sin justificar; se solicita seguimiento DECE.' },
+    { ...nuevoEstudianteObj('DELGADO RUIZ SOFÍA CAROLINA', '6.40', '6.00'), repNombreCI: 'Ruiz Jorge - 0603876541', asistencia: [true,true,true,true,false], decision: 'continuar', obsNota: CATALOGOS.observacionesNota[3] }
+  ];
+
+  if (state.planificacion.length === 0) agregarFilaPlan();
+  bindMetaInputs();
+  renderTodo();
+  guardarEstado();
+}
+
+function exportarJSON() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `RAT_Alerta_${state.meta.numAlerta || '1'}_${state.meta.mes || '2026'}.json`;
+  a.click();
+}
+
+function importarJSON(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const data = JSON.parse(e.target.result);
+      state = { ...state, ...data };
+      bindMetaInputs();
+      renderTodo();
+      guardarEstado();
+      alert('Respaldo cargado correctamente.');
+    } catch (err) {
+      alert('El archivo seleccionado no es un respaldo JSON válido.');
+    }
+  };
+  reader.readAsText(file);
+}
+
+function limpiarTodo() {
+  if (!confirm('¿Desea limpiar todos los registros del formulario actual?')) return;
+  localStorage.removeItem(STORAGE_KEY);
+  state.estudiantes = [nuevoEstudianteObj(), nuevoEstudianteObj(), nuevoEstudianteObj()];
+  state.planificacion = [];
+  agregarFilaPlan();
+  renderTodo();
+}
+
+// ==================== INICIALIZACIÓN ====================
+cargarEstado();
+if (state.estudiantes.length === 0) {
+  state.estudiantes = [nuevoEstudianteObj(), nuevoEstudianteObj(), nuevoEstudianteObj()];
+}
+if (state.planificacion.length === 0) {
+  agregarFilaPlan();
+}
+bindMetaInputs();
+renderTodo();
+</script>
+</body>
+</html>

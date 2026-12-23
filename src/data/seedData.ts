@@ -2,6 +2,7 @@ import {
   Activity,
   AttendanceRecord,
   Course,
+  EarlyAlertCase,
   GradeEntry,
   ScheduleSlot,
   SchoolState,
@@ -10,6 +11,14 @@ import {
   TeacherProfile,
 } from '../types/education';
 import { LAW_PRESETS, generateConflictFreeSchedule } from '../utils/evaluation';
+import {
+  DECISIONES_CATALOG,
+  DIFICULTADES_CATALOG,
+  ESTRATEGIAS_CATALOG,
+  LOGROS_CATALOG,
+  OBSERVACIONES_NOTA_CATALOG,
+  SUGERENCIAS_CATALOG,
+} from './earlyAlertCatalogs';
 
 const TEACHERS: TeacherProfile[] = [
   {
@@ -322,6 +331,116 @@ function buildActivitiesAndGrades(): {
 const { activities: ACTIVITIES, grades: GRADES, attendance: ATTENDANCE } =
   buildActivitiesAndGrades();
 
+const FIRST_STRATEGY_KEY = Object.keys(ESTRATEGIAS_CATALOG)[0];
+const SECOND_STRATEGY_KEY = Object.keys(ESTRATEGIAS_CATALOG)[1];
+
+const INITIAL_EARLY_ALERTS: EarlyAlertCase[] = [
+  {
+    id: 'alert-demo-10egb-1',
+    studentId: 'stu-cur-10egb-3',
+    courseId: 'cur-10egb',
+    subjectId: 'sub-cur-10egb-tech',
+    periodId: 'per-t1',
+    activityId: 'act-cur-10egb-l1',
+    activityTitle: 'Lección escrita: Sensores ultrasónicos y PWM',
+    moment: 'formativa_continua',
+    evalOrigin: 'formativa',
+    alertNumber: '1',
+    reportMonth: 'Octubre',
+    initialScore: 6.2,
+    reinforcementScore: 7.8,
+    finalScore: 7.0,
+    notifStudent: true,
+    notifGuardian: true,
+    notifDECE: false,
+    nee: 'NO',
+    guardianNameCI: 'Silvia Ortiz - 0603418920',
+    guardianAgreement: 'Notificado en App Familiar / Compromiso de práctica guiada firmado',
+    attendanceDays: [true, true, true, true, false],
+    attendanceNote: 'Asiste a tutorías prácticas de laboratorio con seguimiento semanal.',
+    planItems: [
+      {
+        id: 'plan-demo-1',
+        destreza:
+          'TEC.ROB.1. Diseñar algoritmos secuenciales y condicionales integrando sensores ultrasónicos y actuadores PWM en simulador.',
+        objetivo:
+          'O.TEC.ROB.1. Desarrollar soluciones mecatrónicas básicas mediante programación estructurada y pruebas iterativas.',
+        modalidad: 'Presencial',
+        tipoAtencion: 'Tutoría grupal',
+        duracion: '5 días',
+        estrategia: SECOND_STRATEGY_KEY,
+        actividad: ESTRATEGIAS_CATALOG[SECOND_STRATEGY_KEY][0].act,
+        evidencia: ESTRATEGIAS_CATALOG[SECOND_STRATEGY_KEY][0].ev,
+      },
+    ],
+    logro: LOGROS_CATALOG[1],
+    dificultad: DIFICULTADES_CATALOG[1],
+    sugerencia: SUGERENCIAS_CATALOG[0],
+    decision: 'cerrar',
+    obsNota: OBSERVACIONES_NOTA_CATALOG[0],
+    ppffNotifFinal: 'Notificado en boletín mensual · Recibido conforme',
+    deceResponsible: 'Psc. María Fernanda López',
+    directorArea: 'Lic. Carlos Andrade',
+    authorityName: 'Mgs. Patricia Villacís',
+    consolidatedReport: '',
+    startDate: yesterdayDate,
+    endDate: inThreeDaysISO,
+    updatedAt: todayISO,
+  },
+  {
+    id: 'alert-demo-4egb-1',
+    studentId: 'stu-cur-4egb-3',
+    courseId: 'cur-4egb',
+    subjectId: 'sub-cur-4egb-tech',
+    periodId: 'per-t1',
+    activityId: 'act-cur-4egb-ex1',
+    activityTitle: 'Evaluación Trimestral de Computación',
+    moment: 'cierre_sumativa',
+    evalOrigin: 'sumativa_refuerzo',
+    alertNumber: '2',
+    reportMonth: 'Noviembre',
+    initialScore: 6.8,
+    reinforcementScore: 6.5,
+    finalScore: 6.8,
+    notifStudent: true,
+    notifGuardian: true,
+    notifDECE: true,
+    nee: 'NO',
+    guardianNameCI: 'Verónica Ruales - 0602987412',
+    guardianAgreement: 'Acta de compromiso Art. 5 suscrita / Seguimiento conjunto con DECE',
+    attendanceDays: [true, true, false, true, false],
+    attendanceNote: 'Presentó dos inasistencias en tutoría; se coordina acompañamiento familiar.',
+    planItems: [
+      {
+        id: 'plan-demo-2',
+        destreza:
+          'TEC.COMP.2. Organizar datos numéricos en hojas de cálculo aplicando fórmulas básicas y validación visual de resultados.',
+        objetivo:
+          'O.TEC.COMP.2. Utilizar herramientas ofimáticas con autonomía para resolver problemas escolares cotidianos.',
+        modalidad: 'Presencial',
+        tipoAtencion: 'Tutoría individual',
+        duracion: '5 días',
+        estrategia: FIRST_STRATEGY_KEY,
+        actividad: ESTRATEGIAS_CATALOG[FIRST_STRATEGY_KEY][0].act,
+        evidencia: ESTRATEGIAS_CATALOG[FIRST_STRATEGY_KEY][0].ev,
+      },
+    ],
+    logro: LOGROS_CATALOG[4],
+    dificultad: DIFICULTADES_CATALOG[2],
+    sugerencia: SUGERENCIAS_CATALOG[5],
+    decision: DECISIONES_CATALOG[1].id,
+    obsNota: OBSERVACIONES_NOTA_CATALOG[3],
+    ppffNotifFinal: 'Acta de compromiso pendiente de cierre trimestral',
+    deceResponsible: 'Psc. María Fernanda López',
+    directorArea: 'Lic. Carlos Andrade',
+    authorityName: 'Mgs. Patricia Villacís',
+    consolidatedReport: '',
+    startDate: yesterdayDate,
+    endDate: inSixDaysISO,
+    updatedAt: todayISO,
+  },
+];
+
 export const INITIAL_SCHOOL_STATE: SchoolState = {
   institutionName: 'Unidad Educativa Andina del Saber',
   academicYear: '2026 - 2027',
@@ -361,6 +480,7 @@ export const INITIAL_SCHOOL_STATE: SchoolState = {
   activities: ACTIVITIES,
   grades: GRADES,
   attendance: ATTENDANCE,
+  earlyAlerts: INITIAL_EARLY_ALERTS,
   realtimeEvents: [
     {
       id: 'evt-01',

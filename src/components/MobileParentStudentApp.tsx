@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Home,
   Send,
+  ShieldAlert,
   UserCheck,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
@@ -299,22 +300,38 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
                     Sin novedades recientes para este estudiante.
                   </p>
                 ) : (
-                  studentEvents.slice(0, 6).map((evt) => (
-                    <div key={evt.id} className="py-2.5 space-y-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900">
-                          {evt.title}
-                        </span>
-                        <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
-                          {new Date(evt.timestamp).toLocaleTimeString('es-EC', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
+                  studentEvents.slice(0, 6).map((evt) => {
+                    const isAlert = evt.category === 'alerta';
+                    return (
+                      <div
+                        key={evt.id}
+                        className={`py-2.5 space-y-0.5 ${
+                          isAlert
+                            ? 'bg-red-50/70 border border-red-200 px-3 rounded-lg my-1'
+                            : ''
+                        }`}
+                      >
+                        {isAlert && (
+                          <div className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-red-700">
+                            <ShieldAlert className="w-3 h-3 shrink-0" />
+                            <span>Alerta Temprana RAT</span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-900">
+                            {evt.title}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
+                            {new Date(evt.timestamp).toLocaleTimeString('es-EC', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600">{evt.detail}</p>
                       </div>
-                      <p className="text-xs text-slate-600">{evt.detail}</p>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1044,23 +1061,36 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
               Historial Reciente Transmitido al Dispositivo
             </h2>
             <div className="divide-y divide-slate-100">
-              {studentEvents.slice(0, 5).map((evt) => (
-                <div
-                  key={evt.id}
-                  className="py-2.5 flex items-start justify-between gap-4 text-xs"
-                >
-                  <div>
-                    <div className="font-medium text-slate-900">{evt.title}</div>
-                    <div className="text-slate-500 mt-0.5">{evt.detail}</div>
+              {studentEvents.slice(0, 5).map((evt) => {
+                const isAlert = evt.category === 'alerta';
+                return (
+                  <div
+                    key={evt.id}
+                    className={`py-2.5 flex items-start justify-between gap-4 text-xs ${
+                      isAlert
+                        ? 'bg-red-50/70 border border-red-200 px-3 rounded-lg my-1'
+                        : ''
+                    }`}
+                  >
+                    <div>
+                      {isAlert && (
+                        <div className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-red-700 mb-0.5">
+                          <ShieldAlert className="w-3 h-3 shrink-0" />
+                          <span>Alerta Temprana RAT</span>
+                        </div>
+                      )}
+                      <div className="font-medium text-slate-900">{evt.title}</div>
+                      <div className="text-slate-500 mt-0.5">{evt.detail}</div>
+                    </div>
+                    <span className="font-mono text-slate-400 tabular-nums shrink-0">
+                      {new Date(evt.timestamp).toLocaleTimeString('es-EC', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
                   </div>
-                  <span className="font-mono text-slate-400 tabular-nums shrink-0">
-                    {new Date(evt.timestamp).toLocaleTimeString('es-EC', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         </div>

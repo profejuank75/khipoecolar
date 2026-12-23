@@ -168,7 +168,7 @@
       "properties": {
         "targetStudentId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "category": { "type": "string", "enum": ["nota", "tarea", "asistencia", "horario", "justificacion"] },
+        "category": { "type": "string", "enum": ["nota", "tarea", "asistencia", "horario", "justificacion", "alerta"] },
         "title": { "type": "string", "minLength": 2, "maxLength": 160 },
         "detail": { "type": "string", "minLength": 2, "maxLength": 300 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -176,6 +176,58 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["targetStudentId", "courseId", "category", "title", "detail", "ownerId", "createdAt", "updatedAt"]
+    },
+    "EarlyAlert": {
+      "title": "EarlyAlert",
+      "description": "Expediente operativo de Ruta de Alerta Temprana y Refuerzo Pedagógico (RAT - AM 082-A).",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityTitle": { "type": "string", "maxLength": 180 },
+        "moment": { "type": "string", "enum": ["formativa_continua", "cierre_sumativa"] },
+        "evalOrigin": { "type": "string", "enum": ["formativa", "sumativa_refuerzo", "sumativa_directa"] },
+        "alertNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "reportMonth": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "initialScore": { "type": "number" },
+        "reinforcementScore": { "type": "number" },
+        "finalScore": { "type": "number" },
+        "notifStudent": { "type": "boolean" },
+        "notifGuardian": { "type": "boolean" },
+        "notifDECE": { "type": "boolean" },
+        "nee": { "type": "string", "enum": ["SI", "NO"] },
+        "guardianNameCI": { "type": "string", "maxLength": 160 },
+        "guardianAgreement": { "type": "string", "maxLength": 400 },
+        "attendanceDays": { "type": "array" },
+        "attendanceNote": { "type": "string", "maxLength": 300 },
+        "planItems": { "type": "array" },
+        "logro": { "type": "string", "maxLength": 180 },
+        "dificultad": { "type": "string", "maxLength": 180 },
+        "sugerencia": { "type": "string", "maxLength": 180 },
+        "decision": { "type": "string", "enum": ["cerrar", "continuar", "dece"] },
+        "obsNota": { "type": "string", "maxLength": 120 },
+        "ppffNotifFinal": { "type": "string", "maxLength": 120 },
+        "deceResponsible": { "type": "string", "maxLength": 120 },
+        "directorArea": { "type": "string", "maxLength": 120 },
+        "authorityName": { "type": "string", "maxLength": 120 },
+        "consolidatedReport": { "type": "string", "maxLength": 2000 },
+        "startDate": { "type": "string", "maxLength": 16 },
+        "endDate": { "type": "string", "maxLength": 16 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentId", "courseId", "subjectId", "periodId", "moment", "evalOrigin",
+        "alertNumber", "reportMonth", "initialScore", "notifStudent", "notifGuardian",
+        "notifDECE", "nee", "guardianNameCI", "guardianAgreement", "attendanceDays",
+        "attendanceNote", "planItems", "logro", "dificultad", "sugerencia", "decision",
+        "obsNota", "ppffNotifFinal", "deceResponsible", "directorArea", "authorityName",
+        "consolidatedReport", "startDate", "endDate", "ownerId", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -218,6 +270,10 @@
     "/schools/{schoolId}/realtimeEvents/{eventId}": {
       "schema": { "$ref": "#/entities/RealtimeEvent" },
       "description": "Eventos de sincronización en tiempo real para familias."
+    },
+    "/schools/{schoolId}/earlyAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/EarlyAlert" },
+      "description": "Expedientes de Ruta de Alerta Temprana y Refuerzo Pedagógico."
     }
   }
 }

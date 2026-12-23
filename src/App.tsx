@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   LogOut,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Smartphone,
   UserCheck,
@@ -22,6 +23,7 @@ import { ScheduleGenerator } from './components/ScheduleGenerator';
 import { ActivitiesManager } from './components/ActivitiesManager';
 import { GradebookAndLaw } from './components/GradebookAndLaw';
 import { AttendanceManager } from './components/AttendanceManager';
+import { EarlyAlertManager } from './components/EarlyAlertManager';
 import { MobileParentStudentApp } from './components/MobileParentStudentApp';
 import { LoginScreen } from './components/LoginScreen';
 import { TeacherCoursesView } from './components/TeacherCoursesView';
@@ -30,7 +32,7 @@ import { KhipuLogo } from './components/KhipuLogo';
 import { Avatar } from './components/Avatar';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { TeacherProfile, UserRole } from './types/education';
+import { EarlyAlertPrefill, TeacherProfile, UserRole } from './types/education';
 
 const AUTH_STORAGE_KEY = 'khipuescolar_auth_v2';
 
@@ -95,6 +97,7 @@ const PlatformWorkspace: React.FC = () => {
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     initial.studentId ?? state.students[0]?.id ?? ''
   );
+  const [alertPrefill, setAlertPrefill] = useState<EarlyAlertPrefill | null>(null);
 
   const currentTeacher: TeacherProfile | null = authSession
     ? state.teachers.find((t) => t.id === authSession.teacherId) ?? null
@@ -159,6 +162,12 @@ const PlatformWorkspace: React.FC = () => {
     setSection('asistencia');
   };
 
+  const handleActivateEarlyAlert = (prefill: EarlyAlertPrefill) => {
+    setAlertPrefill(prefill);
+    setSection('alertas');
+    setWorkspaceMode('portal');
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
@@ -190,12 +199,14 @@ const PlatformWorkspace: React.FC = () => {
           ['cursos', 'Cursos'],
           ['horarios', 'Horarios'],
           ['notas', 'Notas'],
+          ['alertas', 'Alertas RAT'],
           ['resumen', 'Resumen'],
         ]
       : [
           ['mis_cursos', 'Mis Cursos'],
           ['actividades', 'Actividades'],
           ['notas', 'Notas'],
+          ['alertas', 'Alertas RAT'],
           ['asistencia', 'Asistencia'],
           ['horarios', 'Horarios'],
         ];
@@ -209,6 +220,7 @@ const PlatformWorkspace: React.FC = () => {
     coordinacion: SlidersHorizontal,
     cursos: Users,
     resumen: LayoutGrid,
+    alertas: ShieldAlert,
   };
 
   const mobileShortLabels: Record<PortalSection, string> = {
@@ -220,6 +232,7 @@ const PlatformWorkspace: React.FC = () => {
     coordinacion: 'Carga',
     cursos: 'Cursos',
     resumen: 'Resumen',
+    alertas: 'RAT',
   };
 
   return (
@@ -443,6 +456,7 @@ const PlatformWorkspace: React.FC = () => {
                   onOpenCourseGrades={handleOpenCourseGrades}
                   onOpenCourseAttendance={handleOpenCourseAttendance}
                   onSwitchToCoordinator={() => handleSwitchRole('coordinador')}
+                  onNavigateSection={(sec) => setSection(sec as PortalSection)}
                 />
               )}
               {section === 'coordinacion' && <CoordinatorWorkload />}
@@ -450,6 +464,7 @@ const PlatformWorkspace: React.FC = () => {
                 <DashboardOverview
                   onNavigate={setSection}
                   onOpenMobilePreview={openMobileForStudent}
+                  onActivateEarlyAlert={handleActivateEarlyAlert}
                 />
               )}
               {section === 'cursos' && (
@@ -468,12 +483,19 @@ const PlatformWorkspace: React.FC = () => {
                   key={`grd-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
                   initialSubjectId={focusedSubjectId}
+                  onActivateEarlyAlert={handleActivateEarlyAlert}
                 />
               )}
               {section === 'asistencia' && (
                 <AttendanceManager
                   key={`att-${focusedCourseId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
+                />
+              )}
+              {section === 'alertas' && (
+                <EarlyAlertManager
+                  initialPrefill={alertPrefill}
+                  onConsumePrefill={() => setAlertPrefill(null)}
                 />
               )}
             </>
@@ -485,7 +507,7 @@ const PlatformWorkspace: React.FC = () => {
       {workspaceMode === 'portal' && currentTeacher && (
         <nav
           aria-label="Navegación móvil del portal"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 items-center px-1 pb-[env(safe-area-inset-bottom)]"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-6 items-center px-1 pb-[env(safe-area-inset-bottom)]"
         >
           {navItems.map(([key, label]) => {
             const Icon = sectionIcons[key];

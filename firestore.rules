@@ -270,9 +270,65 @@ service cloud.firestore {
         ]) &&
         data.targetStudentId is string && data.targetStudentId.size() >= 1 && data.targetStudentId.size() <= 128 &&
         isValidId(data.courseId) &&
-        data.category is string && data.category in ['nota', 'tarea', 'asistencia', 'horario', 'justificacion'] &&
+        data.category is string && data.category in ['nota', 'tarea', 'asistencia', 'horario', 'justificacion', 'alerta'] &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
         data.detail is string && data.detail.size() >= 2 && data.detail.size() <= 300 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    function isValidEarlyAlert(data) {
+      return data.keys().hasAll([
+          'studentId', 'courseId', 'subjectId', 'periodId', 'moment', 'evalOrigin',
+          'alertNumber', 'reportMonth', 'initialScore', 'notifStudent', 'notifGuardian',
+          'notifDECE', 'nee', 'guardianNameCI', 'guardianAgreement', 'attendanceDays',
+          'attendanceNote', 'planItems', 'logro', 'dificultad', 'sugerencia', 'decision',
+          'obsNota', 'ppffNotifFinal', 'deceResponsible', 'directorArea', 'authorityName',
+          'consolidatedReport', 'startDate', 'endDate', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'courseId', 'subjectId', 'periodId', 'activityId', 'activityTitle',
+          'moment', 'evalOrigin', 'alertNumber', 'reportMonth', 'initialScore',
+          'reinforcementScore', 'finalScore', 'notifStudent', 'notifGuardian', 'notifDECE',
+          'nee', 'guardianNameCI', 'guardianAgreement', 'attendanceDays', 'attendanceNote',
+          'planItems', 'logro', 'dificultad', 'sugerencia', 'decision', 'obsNota',
+          'ppffNotifFinal', 'deceResponsible', 'directorArea', 'authorityName',
+          'consolidatedReport', 'startDate', 'endDate', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.studentId) &&
+        isValidId(data.courseId) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.periodId) &&
+        (!('activityId' in data) || isValidId(data.activityId)) &&
+        (!('activityTitle' in data) || (data.activityTitle is string && data.activityTitle.size() <= 180)) &&
+        data.moment is string && data.moment in ['formativa_continua', 'cierre_sumativa'] &&
+        data.evalOrigin is string && data.evalOrigin in ['formativa', 'sumativa_refuerzo', 'sumativa_directa'] &&
+        data.alertNumber is string && data.alertNumber.size() >= 1 && data.alertNumber.size() <= 40 &&
+        data.reportMonth is string && data.reportMonth.size() >= 1 && data.reportMonth.size() <= 40 &&
+        data.initialScore is number && data.initialScore >= 0 && data.initialScore <= 10 &&
+        (!('reinforcementScore' in data) || data.reinforcementScore == null || (data.reinforcementScore is number && data.reinforcementScore >= 0 && data.reinforcementScore <= 10)) &&
+        (!('finalScore' in data) || data.finalScore == null || (data.finalScore is number && data.finalScore >= 0 && data.finalScore <= 10)) &&
+        data.notifStudent is bool &&
+        data.notifGuardian is bool &&
+        data.notifDECE is bool &&
+        data.nee is string && data.nee in ['SI', 'NO'] &&
+        data.guardianNameCI is string && data.guardianNameCI.size() <= 160 &&
+        data.guardianAgreement is string && data.guardianAgreement.size() <= 400 &&
+        data.attendanceDays is list && data.attendanceDays.size() == 5 && data.attendanceDays[0] is bool &&
+        data.attendanceNote is string && data.attendanceNote.size() <= 300 &&
+        data.planItems is list && data.planItems.size() <= 10 && (data.planItems.size() == 0 || data.planItems[0] is map) &&
+        data.logro is string && data.logro.size() <= 180 &&
+        data.dificultad is string && data.dificultad.size() <= 180 &&
+        data.sugerencia is string && data.sugerencia.size() <= 180 &&
+        data.decision is string && data.decision in ['cerrar', 'continuar', 'dece'] &&
+        data.obsNota is string && data.obsNota.size() <= 120 &&
+        data.ppffNotifFinal is string && data.ppffNotifFinal.size() <= 120 &&
+        data.deceResponsible is string && data.deceResponsible.size() <= 120 &&
+        data.directorArea is string && data.directorArea.size() <= 120 &&
+        data.authorityName is string && data.authorityName.size() <= 120 &&
+        data.consolidatedReport is string && data.consolidatedReport.size() <= 2000 &&
+        data.startDate is string && data.startDate.size() <= 16 &&
+        data.endDate is string && data.endDate.size() <= 16 &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.createdAt is timestamp && data.updatedAt is timestamp;
     }
@@ -454,6 +510,32 @@ service cloud.firestore {
           isSchoolOwner(schoolId);
         allow update: if false;
         allow delete: if isVerified() && isValidId(eventId) && isOwnerOrAdmin(existing());
+      }
+
+      match /earlyAlerts/{alertId} {
+        allow get: if isVerified() && isValidId(alertId) && isOwnerOrAdmin(existing());
+        allow list: if isVerified() && isOwnerOrAdmin(existing());
+        allow create: if isVerified() && isValidId(alertId) &&
+          isValidEarlyAlert(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          validCreateTimestamps(incoming()) &&
+          isSchoolOwner(schoolId);
+        allow update: if isVerified() && isValidId(alertId) &&
+          isValidEarlyAlert(incoming()) &&
+          isSchoolOwner(schoolId) &&
+          validUpdateImmutables() && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'moment', 'evalOrigin', 'alertNumber', 'reportMonth', 'initialScore',
+              'reinforcementScore', 'finalScore', 'notifStudent', 'notifGuardian',
+              'notifDECE', 'nee', 'guardianNameCI', 'guardianAgreement',
+              'attendanceDays', 'attendanceNote', 'planItems', 'logro', 'dificultad',
+              'sugerencia', 'decision', 'obsNota', 'ppffNotifFinal', 'deceResponsible',
+              'directorArea', 'authorityName', 'consolidatedReport', 'startDate',
+              'endDate', 'activityId', 'activityTitle', 'updatedAt'
+            ])
+          );
+        allow delete: if isVerified() && isValidId(alertId) && isOwnerOrAdmin(existing());
       }
     }
   }

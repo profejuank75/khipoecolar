@@ -2,6 +2,7 @@ import {
   Activity,
   ActivityType,
   DayOfWeek,
+  EarlyAlertEvalOrigin,
   EvaluationModel,
   GradeEntry,
   LawPresetId,
@@ -431,4 +432,83 @@ export function generateConflictFreeSchedule(
   }
 
   return { slots: newSlots, unplacedHours };
+}
+
+// Strict truncation to 2 decimal places without rounding (Art. 8 AM MINEDEC-2026-00082-A)
+export function truncateToTwoDecimals(num: number): number {
+  return Math.trunc(Number(num) * 100) / 100;
+}
+
+export interface EarlyAlertScoreResult {
+  finalScore: number | null;
+  statusLabel: string;
+  statusTone: 'danger' | 'warn' | 'ok' | 'info';
+  entersRoute: boolean;
+  capApplied: number;
+}
+
+export function computeEarlyAlertFinalScore(
+  initialScore: number | null,
+  reinforcementScore: number | null,
+  evalOrigin: EarlyAlertEvalOrigin
+): EarlyAlertScoreResult {
+  if (initialScore === null || Number.isNaN(initialScore)) {
+    return {
+      finalScore: null,
+      statusLabel: 'Sin nota',
+      statusTone: 'info',
+      entersRoute: false,
+      capApplied: 7.0,
+    };
+  }
+
+  const ini = truncateToTwoDecimals(initialScore);
+  let entersRoute = false;
+  let statusLabel = 'Alcanza aprendizaje (≥ 7,00)';
+  let statusTone: EarlyAlertScoreResult['statusTone'] = 'ok';
+
+  if (ini < 7.0) {
+    entersRoute = true;
+    statusLabel = ini <= 4.0 ? 'Alerta Crítica (≤ 4,00)' : 'Ruta Bajo Desempeño (< 7,00)';
+    statusTone = 'danger';
+  } else if (evalOrigin === 'sumativa_directa' && ini > 7.0 && ini < 9.0) {
+    entersRoute = true;
+    statusLabel = 'Mejora Directa (7,01–8,99)';
+    statusTone = 'warn';
+  }
+
+  if (reinforcementScore === null || Number.isNaN(reinforcementScore)) {
+    return {
+      finalScore: null,
+      statusLabel,
+      statusTone,
+      entersRoute,
+      capApplied: evalOrigin === 'sumativa_directa' && ini > 7.0 && ini < 9.0 ? 9.0 : 7.0,
+    };
+  }
+
+  const ref = truncateToTwoDecimals(reinforcementScore);
+  const tope = evalOrigin === 'sumativa_directa' && ini > 7.0 && ini < 9.0 ? 9.0 : 7.0;
+
+  // If reinforcement score does not exceed initial score, keep initial score (Tablas 28 & 33 Instructivo 2026)
+  if (ref <= ini) {
+    return {
+      finalScore: ini,
+      statusLabel,
+      statusTone,
+      entersRoute,
+      capApplied: tope,
+    };
+  }
+
+  const avg = truncateToTwoDecimals((ini + ref) / 2);
+  const finalScore = ini < tope ? Math.min(avg, tope) : ini;
+
+  return {
+    finalScore,
+    statusLabel,
+    statusTone,
+    entersRoute,
+    capApplied: tope,
+  };
 }

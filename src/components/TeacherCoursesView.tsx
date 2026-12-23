@@ -13,6 +13,7 @@ import {
   Clock,
   Award,
   Scale,
+  ShieldAlert,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { TeacherProfile } from '../types/education';
@@ -217,6 +218,21 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
           >
             <CalendarIcon className="w-4 h-4 text-slate-400" />
             <span>Horarios de Clases</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('alertas')}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-medium text-red-700 bg-red-50/70 hover:bg-red-100/80 transition-colors whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-3">
+              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+              <span>Alertas Tempranas (RAT)</span>
+            </span>
+            {(state.earlyAlerts?.length ?? 0) > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold tabular-nums bg-white border border-red-200 rounded-md text-red-700">
+                {state.earlyAlerts.length}
+              </span>
+            )}
           </button>
           <button
             type="button"

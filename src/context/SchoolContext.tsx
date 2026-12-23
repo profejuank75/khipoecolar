@@ -21,6 +21,7 @@ import {
   AttendanceStatus,
   Course,
   DayOfWeek,
+  EarlyAlertCase,
   EvaluationModel,
   GradeEntry,
   LawPresetId,
@@ -52,6 +53,65 @@ const BROADCAST_CHANNEL_NAME = 'khipuescolar_realtime_sync_v4';
 function cleanStr(val: string | undefined, maxLen: number, fallback = ''): string {
   const s = (val ?? fallback).trim();
   return s.slice(0, maxLen);
+}
+
+function serializeEarlyAlert(alert: EarlyAlertCase): Record<string, unknown> {
+  const safeDays = [0, 1, 2, 3, 4].map((idx) => Boolean(alert.attendanceDays?.[idx]));
+  const safePlan = (alert.planItems ?? []).slice(0, 10).map((p) => ({
+    id: cleanStr(p.id, 64, `plan-${Date.now()}`),
+    destreza: cleanStr(p.destreza, 300),
+    objetivo: cleanStr(p.objetivo, 300),
+    modalidad: cleanStr(p.modalidad, 80),
+    tipoAtencion: cleanStr(p.tipoAtencion, 80),
+    duracion: cleanStr(p.duracion, 60),
+    estrategia: cleanStr(p.estrategia, 140),
+    actividad: cleanStr(p.actividad, 400),
+    evidencia: cleanStr(p.evidencia, 300),
+  }));
+
+  const safeActivityId = alert.activityId ? normalizeSlotIdPart(alert.activityId) : '';
+  return {
+    studentId: normalizeSlotIdPart(alert.studentId),
+    courseId: normalizeSlotIdPart(alert.courseId),
+    subjectId: normalizeSlotIdPart(alert.subjectId),
+    periodId: normalizeSlotIdPart(alert.periodId),
+    ...(safeActivityId ? { activityId: safeActivityId } : {}),
+    ...(alert.activityTitle ? { activityTitle: cleanStr(alert.activityTitle, 180) } : {}),
+    moment: alert.moment,
+    evalOrigin: alert.evalOrigin,
+    alertNumber: cleanStr(alert.alertNumber, 40, 'RAT-01'),
+    reportMonth: cleanStr(alert.reportMonth, 40, 'Octubre'),
+    initialScore: Math.max(0, Math.min(10, Number(alert.initialScore) || 0)),
+    reinforcementScore:
+      alert.reinforcementScore === null || alert.reinforcementScore === undefined
+        ? null
+        : Math.max(0, Math.min(10, Number(alert.reinforcementScore))),
+    finalScore:
+      alert.finalScore === null || alert.finalScore === undefined
+        ? null
+        : Math.max(0, Math.min(10, Number(alert.finalScore))),
+    notifStudent: Boolean(alert.notifStudent),
+    notifGuardian: Boolean(alert.notifGuardian),
+    notifDECE: Boolean(alert.notifDECE),
+    nee: alert.nee === 'SI' ? 'SI' : 'NO',
+    guardianNameCI: cleanStr(alert.guardianNameCI, 160),
+    guardianAgreement: cleanStr(alert.guardianAgreement, 400),
+    attendanceDays: safeDays,
+    attendanceNote: cleanStr(alert.attendanceNote, 300),
+    planItems: safePlan,
+    logro: cleanStr(alert.logro, 180),
+    dificultad: cleanStr(alert.dificultad, 180),
+    sugerencia: cleanStr(alert.sugerencia, 180),
+    decision: alert.decision,
+    obsNota: cleanStr(alert.obsNota, 120),
+    ppffNotifFinal: cleanStr(alert.ppffNotifFinal, 120),
+    deceResponsible: cleanStr(alert.deceResponsible, 120),
+    directorArea: cleanStr(alert.directorArea, 120),
+    authorityName: cleanStr(alert.authorityName, 120),
+    consolidatedReport: cleanStr(alert.consolidatedReport, 2000),
+    startDate: cleanStr(alert.startDate, 16),
+    endDate: cleanStr(alert.endDate, 16),
+  };
 }
 
 interface SchoolContextValue {
@@ -108,6 +168,10 @@ interface SchoolContextValue {
     justificationText: string
   ) => void;
   approveJustification: (recordId: string) => void;
+  upsertEarlyAlert: (alertCase: EarlyAlertCase) => void;
+  deleteEarlyAlert: (alertId: string) => void;
+  notifyGuardianEarlyAlert: (alertId: string) => void;
+  applyEarlyAlertScoreToGrade: (alertId: string) => void;
   clearSchedule: () => void;
   resetDemoData: () => void;
 }
@@ -210,6 +274,15 @@ function loadInitialState(): SchoolState {
             parsed = { ...parsed, schedule: normalizedSchedule };
             changed = true;
           }
+        }
+
+        // Ensure earlyAlerts exists for users migrating from v4 without earlyAlerts
+        if (!Array.isArray(parsed.earlyAlerts)) {
+          parsed = {
+            ...parsed,
+            earlyAlerts: INITIAL_SCHOOL_STATE.earlyAlerts,
+          };
+          changed = true;
         }
 
         if (changed) {
@@ -442,6 +515,26 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setState((prev) => ({ ...prev, realtimeEvents: sorted }));
     });
 
+    subscribeSubcollection<EarlyAlertCase>('earlyAlerts', 200, (items) => {
+      const normalized = items.map((item) => {
+        const rawUpdated = item.updatedAt as unknown as { toDate?: () => Date } | string;
+        const updatedAt =
+          rawUpdated && typeof rawUpdated === 'object' && typeof rawUpdated.toDate === 'function'
+            ? rawUpdated.toDate().toISOString().slice(0, 10)
+            : typeof rawUpdated === 'string'
+              ? rawUpdated
+              : new Date().toISOString().slice(0, 10);
+        return {
+          ...item,
+          updatedAt,
+        };
+      });
+      const sorted = [...normalized].sort((a, b) =>
+        (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+      );
+      setState((prev) => ({ ...prev, earlyAlerts: sorted }));
+    });
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -637,6 +730,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             subjectId: sl.subjectId,
             teacherName: cleanStr(sl.teacherName, 120),
             room: cleanStr(sl.room, 80),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const alert of current.earlyAlerts ?? []) {
+        const safeAlertId = normalizeSlotIdPart(alert.id);
+        ops.push({
+          path: ['schools', uid, 'earlyAlerts', safeAlertId],
+          data: {
+            ...serializeEarlyAlert(alert),
             ownerId: uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -1480,6 +1586,117 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [commitLocal, writeCloudDoc]
   );
 
+  const upsertEarlyAlert = useCallback(
+    (alertCase: EarlyAlertCase) => {
+      const now = new Date().toISOString().slice(0, 10);
+      const nextCase: EarlyAlertCase = {
+        ...alertCase,
+        id: normalizeSlotIdPart(alertCase.id || `alert-${Date.now()}`),
+        updatedAt: now,
+      };
+      commitLocal((prev) => {
+        const list = prev.earlyAlerts ?? [];
+        const exists = list.some((item) => item.id === nextCase.id);
+        const nextList = exists
+          ? list.map((item) => (item.id === nextCase.id ? nextCase : item))
+          : [nextCase, ...list];
+
+        writeCloudDoc('earlyAlerts', nextCase.id, serializeEarlyAlert(nextCase));
+
+        return {
+          ...prev,
+          earlyAlerts: nextList,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const deleteEarlyAlert = useCallback(
+    (alertId: string) => {
+      const safeId = normalizeSlotIdPart(alertId);
+      commitLocal((prev) => {
+        if (firebaseUser?.emailVerified) {
+          deleteDoc(doc(db, 'schools', firebaseUser.uid, 'earlyAlerts', safeId)).catch((err) =>
+            handleFirestoreError(
+              err,
+              OperationType.DELETE,
+              `schools/${firebaseUser.uid}/earlyAlerts/${safeId}`
+            )
+          );
+        }
+        return {
+          ...prev,
+          earlyAlerts: (prev.earlyAlerts ?? []).filter((a) => a.id !== alertId && a.id !== safeId),
+        };
+      });
+    },
+    [commitLocal, firebaseUser]
+  );
+
+  const notifyGuardianEarlyAlert = useCallback(
+    (alertId: string) => {
+      commitLocal((prev) => {
+        const list = prev.earlyAlerts ?? [];
+        const target = list.find((a) => a.id === alertId);
+        if (!target) return prev;
+
+        const student = prev.students.find((s) => s.id === target.studentId);
+        const subject = prev.subjects.find((s) => s.id === target.subjectId);
+        const updatedCase: EarlyAlertCase = {
+          ...target,
+          notifGuardian: true,
+          ppffNotifFinal:
+            target.ppffNotifFinal === 'Pendiente' ? 'Sí · Notificado App Familiar' : target.ppffNotifFinal,
+          updatedAt: new Date().toISOString().slice(0, 10),
+        };
+
+        writeCloudDoc('earlyAlerts', updatedCase.id, serializeEarlyAlert(updatedCase));
+
+        const momentLabel =
+          target.moment === 'formativa_continua'
+            ? 'Durante trimestre (formativa)'
+            : 'Cierre / sumativa';
+        const pushed = pushEvent(prev, {
+          targetStudentId: target.studentId,
+          courseId: target.courseId,
+          category: 'alerta',
+          title: `Alerta Temprana RAT · ${subject?.name ?? 'Asignatura'}`,
+          detail: `${student?.fullName ?? 'Estudiante'} (${momentLabel}) · Nota ${target.initialScore.toFixed(2)}. Refuerzo pedagógico activado (Art. 10 AM 082-A).`,
+        });
+
+        writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
+          targetStudentId: pushed.newEvent.targetStudentId,
+          courseId: pushed.newEvent.courseId,
+          category: pushed.newEvent.category,
+          title: cleanStr(pushed.newEvent.title, 160),
+          detail: cleanStr(pushed.newEvent.detail, 300),
+        });
+
+        return {
+          ...prev,
+          earlyAlerts: list.map((a) => (a.id === alertId ? updatedCase : a)),
+          realtimeEvents: pushed.events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc]
+  );
+
+  const applyEarlyAlertScoreToGrade = useCallback(
+    (alertId: string) => {
+      const target = (stateRef.current.earlyAlerts ?? []).find((a) => a.id === alertId);
+      if (!target || !target.activityId || target.finalScore === null) return;
+      upsertGrade(
+        target.studentId,
+        target.activityId,
+        target.finalScore,
+        `Actualizado tras Refuerzo RAT (${target.alertNumber} · AM 082-A)`
+      );
+    },
+    [upsertGrade]
+  );
+
   const clearSchedule = useCallback(() => {
     commitLocal((prev) => ({
       ...prev,
@@ -1548,6 +1765,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         markCourseAllPresent,
         submitParentJustification,
         approveJustification,
+        upsertEarlyAlert,
+        deleteEarlyAlert,
+        notifyGuardianEarlyAlert,
+        applyEarlyAlertScoreToGrade,
         clearSchedule,
         resetDemoData,
       }}

@@ -5,6 +5,7 @@ import {
   FileSpreadsheet,
   Plus,
   Scale,
+  ShieldAlert,
   SlidersHorizontal,
   UserCheck,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import {
 import {
   Activity,
   ActivityType,
+  EarlyAlertPrefill,
   EvaluationWeights,
   LawPresetId,
 } from '../types/education';
@@ -27,6 +29,7 @@ import { MinEducNormativaModal } from './MinEducNormativaModal';
 interface GradebookAndLawProps {
   initialCourseId?: string;
   initialSubjectId?: string;
+  onActivateEarlyAlert?: (prefill: EarlyAlertPrefill) => void;
 }
 
 interface GradeScoreInputProps {
@@ -146,6 +149,7 @@ const ITEM_GROUP_STYLES: Record<
 export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
   initialCourseId,
   initialSubjectId,
+  onActivateEarlyAlert,
 }) => {
   const {
     state,
@@ -154,6 +158,42 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
     upsertGrade,
     createActivity,
   } = useSchool();
+
+  const findExistingAlert = (
+    studentId: string,
+    subjectIdArg: string,
+    activityId?: string
+  ) =>
+    (state.earlyAlerts ?? []).find(
+      (a) =>
+        a.studentId === studentId &&
+        a.subjectId === subjectIdArg &&
+        a.periodId === state.activePeriodId &&
+        (activityId ? a.activityId === activityId : true)
+    );
+
+  const buildActivityPrefill = (
+    studentId: string,
+    act: Activity,
+    score: number
+  ): EarlyAlertPrefill => {
+    const isSummative = act.type === 'examen' || act.type === 'interdisciplinar';
+    return {
+      studentId,
+      courseId,
+      subjectId: activeSubject?.id ?? '',
+      periodId: state.activePeriodId,
+      activityId: act.id,
+      activityTitle: act.title,
+      initialScore: Number(score.toFixed(2)),
+      moment: isSummative ? 'cierre_sumativa' : 'formativa_continua',
+      evalOrigin: isSummative
+        ? score > 7
+          ? 'sumativa_directa'
+          : 'sumativa_refuerzo'
+        : 'formativa',
+    };
+  };
 
   const [courseId, setCourseId] = useState<string>(
     initialCourseId || state.courses[0]?.id || ''
@@ -751,18 +791,59 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                             const entry = state.grades.find(
                               (g) => g.studentId === student.id && g.activityId === act.id
                             );
+                            const score = entry?.score;
+                            const needsRat =
+                              score !== null &&
+                              score !== undefined &&
+                              (score < 7 || (act.type === 'examen' && score > 7 && score < 9));
+                            const existingActAlert = needsRat
+                              ? findExistingAlert(student.id, activeSubject.id, act.id)
+                              : undefined;
                             return (
                               <td
                                 key={act.id}
                                 className="py-2 px-2.5 text-right border-r border-slate-100"
                               >
-                                <GradeScoreInput
-                                  value={entry?.score}
-                                  submitted={entry?.submittedByStudent}
-                                  onChange={(nextScore) =>
-                                    upsertGrade(student.id, act.id, nextScore)
-                                  }
-                                />
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  <GradeScoreInput
+                                    value={entry?.score}
+                                    submitted={entry?.submittedByStudent}
+                                    onChange={(nextScore) =>
+                                      upsertGrade(student.id, act.id, nextScore)
+                                    }
+                                  />
+                                  {needsRat && onActivateEarlyAlert && score !== null && score !== undefined && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onActivateEarlyAlert(
+                                          buildActivityPrefill(student.id, act, score)
+                                        )
+                                      }
+                                      title={
+                                        score > 7
+                                          ? 'Activar Mejora Directa (7.01–8.99)'
+                                          : 'Activar Alerta Temprana RAT (< 7.00)'
+                                      }
+                                      className={`px-1.5 py-1 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                                        existingActAlert
+                                          ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                          : score > 7
+                                            ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                            : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                      }`}
+                                    >
+                                      <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                                      <span>
+                                        {existingActAlert
+                                          ? 'En RAT'
+                                          : score > 7
+                                            ? 'Mejora'
+                                            : 'RAT'}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             );
                           })
@@ -787,7 +868,40 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                       : '—'}
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums bg-blue-50/30 text-slate-900">
-                    {computed.finalScore !== null ? computed.finalScore.toFixed(2) : '—'}
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <span>
+                        {computed.finalScore !== null ? computed.finalScore.toFixed(2) : '—'}
+                      </span>
+                      {computed.finalScore !== null &&
+                        computed.finalScore < 7 &&
+                        onActivateEarlyAlert && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onActivateEarlyAlert({
+                                studentId: student.id,
+                                courseId,
+                                subjectId: activeSubject.id,
+                                periodId: state.activePeriodId,
+                                initialScore: Number(computed.finalScore!.toFixed(2)),
+                                moment: 'cierre_sumativa',
+                                evalOrigin: 'sumativa_refuerzo',
+                              })
+                            }
+                            title="Activar Ruta de Alerta Temprana de cierre / sumativa"
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                              findExistingAlert(student.id, activeSubject.id)
+                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                            }`}
+                          >
+                            <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              {findExistingAlert(student.id, activeSubject.id) ? 'En RAT' : 'RAT'}
+                            </span>
+                          </button>
+                        )}
+                    </div>
                   </td>
                   <td className="py-2.5 px-3 bg-blue-50/30 whitespace-nowrap">
                     {computed.finalScore !== null ? (
@@ -932,7 +1046,40 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                       : '—'}
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums bg-blue-50/30 text-slate-900">
-                    {computed.finalScore !== null ? computed.finalScore.toFixed(2) : '—'}
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <span>
+                        {computed.finalScore !== null ? computed.finalScore.toFixed(2) : '—'}
+                      </span>
+                      {computed.finalScore !== null &&
+                        computed.finalScore < 7 &&
+                        onActivateEarlyAlert && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onActivateEarlyAlert({
+                                studentId: student.id,
+                                courseId,
+                                subjectId: activeSubject.id,
+                                periodId: state.activePeriodId,
+                                initialScore: Number(computed.finalScore!.toFixed(2)),
+                                moment: 'cierre_sumativa',
+                                evalOrigin: 'sumativa_refuerzo',
+                              })
+                            }
+                            title="Activar Ruta de Alerta Temprana"
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                              findExistingAlert(student.id, activeSubject.id)
+                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                            }`}
+                          >
+                            <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              {findExistingAlert(student.id, activeSubject.id) ? 'En RAT' : 'RAT'}
+                            </span>
+                          </button>
+                        )}
+                    </div>
                   </td>
                   <td className="py-2.5 px-4 bg-blue-50/30 whitespace-nowrap">
                     {computed.finalScore !== null ? (
@@ -1026,16 +1173,48 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                       {comp.summativeWeighted?.toFixed(2) ?? '—'}
                     </span>
                   </div>
-                  <div className="px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200">
-                    <span className="text-blue-900 font-medium">Promedio Final: </span>
-                    <span className="font-mono font-bold text-blue-950 text-sm">
-                      {comp.finalScore?.toFixed(2) ?? '—'}
-                    </span>{' '}
-                    {comp.finalScore !== null && (
-                      <span className="font-semibold text-blue-800">
-                        ({comp.qualitative.code})
-                      </span>
-                    )}
+                  <div className="flex items-center gap-2">
+                    <div className="px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200">
+                      <span className="text-blue-900 font-medium">Promedio Final: </span>
+                      <span className="font-mono font-bold text-blue-950 text-sm">
+                        {comp.finalScore?.toFixed(2) ?? '—'}
+                      </span>{' '}
+                      {comp.finalScore !== null && (
+                        <span className="font-semibold text-blue-800">
+                          ({comp.qualitative.code})
+                        </span>
+                      )}
+                    </div>
+                    {comp.finalScore !== null &&
+                      comp.finalScore < 7 &&
+                      onActivateEarlyAlert && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onActivateEarlyAlert({
+                              studentId: activeStudent.id,
+                              courseId,
+                              subjectId: activeSubject.id,
+                              periodId: state.activePeriodId,
+                              initialScore: Number(comp.finalScore!.toFixed(2)),
+                              moment: 'cierre_sumativa',
+                              evalOrigin: 'sumativa_refuerzo',
+                            })
+                          }
+                          className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                            findExistingAlert(activeStudent.id, activeSubject.id)
+                              ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                              : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                          }`}
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {findExistingAlert(activeStudent.id, activeSubject.id)
+                              ? 'Ver en RAT'
+                              : 'Activar RAT'}
+                          </span>
+                        </button>
+                      )}
                   </div>
                 </div>
               );
@@ -1095,6 +1274,14 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                         const entry = state.grades.find(
                           (g) => g.studentId === activeStudent.id && g.activityId === act.id
                         );
+                        const score = entry?.score;
+                        const needsRat =
+                          score !== null &&
+                          score !== undefined &&
+                          (score < 7 || (act.type === 'examen' && score > 7 && score < 9));
+                        const existingActAlert = needsRat
+                          ? findExistingAlert(activeStudent.id, activeSubject.id, act.id)
+                          : undefined;
                         return (
                           <div
                             key={act.id}
@@ -1114,12 +1301,40 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                                 )}
                               </div>
                             </div>
-                            <GradeScoreInput
-                              value={entry?.score}
-                              onChange={(nextScore) =>
-                                upsertGrade(activeStudent.id, act.id, nextScore)
-                              }
-                            />
+                            <div className="flex items-center gap-2 shrink-0">
+                              <GradeScoreInput
+                                value={entry?.score}
+                                onChange={(nextScore) =>
+                                  upsertGrade(activeStudent.id, act.id, nextScore)
+                                }
+                              />
+                              {needsRat && onActivateEarlyAlert && score !== null && score !== undefined && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onActivateEarlyAlert(
+                                      buildActivityPrefill(activeStudent.id, act, score)
+                                    )
+                                  }
+                                  className={`px-2 py-1 text-[11px] font-semibold rounded-md border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                                    existingActAlert
+                                      ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                      : score > 7
+                                        ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                  }`}
+                                >
+                                  <ShieldAlert className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {existingActAlert
+                                      ? 'En RAT'
+                                      : score > 7
+                                        ? 'Mejora Directa'
+                                        : 'Activar RAT'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}

@@ -8,13 +8,16 @@ import {
   GraduationCap,
   Users,
   AlertTriangle,
+  ShieldAlert,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import {
   ACTIVITY_TYPE_LABELS,
   computeStudentOverallAverage,
+  computeStudentSubjectGrades,
   getQualitativeScale,
 } from '../utils/evaluation';
+import { EarlyAlertPrefill } from '../types/education';
 
 export type PortalSection =
   | 'mis_cursos'
@@ -24,16 +27,19 @@ export type PortalSection =
   | 'horarios'
   | 'actividades'
   | 'notas'
-  | 'asistencia';
+  | 'asistencia'
+  | 'alertas';
 
 interface DashboardOverviewProps {
   onNavigate: (section: PortalSection) => void;
   onOpenMobilePreview: (studentId?: string) => void;
+  onActivateEarlyAlert?: (prefill: EarlyAlertPrefill) => void;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onNavigate,
   onOpenMobilePreview,
+  onActivateEarlyAlert,
 }) => {
   const { state } = useSchool();
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -263,37 +269,93 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   Estudiantes que requieren refuerzo pedagógico inmediato
                 </h3>
                 <div className="divide-y divide-slate-100">
-                  {atRiskStudents.map(({ student, course, average, qualitative }) => (
-                    <div
-                      key={student.id}
-                      className="py-2.5 flex items-center justify-between gap-4 text-sm"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-900 truncate">
-                          {student.fullName}
+                  {atRiskStudents.map(({ student, course, average, qualitative }) => {
+                    const courseSubjects = state.subjects.filter(
+                      (s) => s.courseId === student.courseId
+                    );
+                    let targetSubjectId = courseSubjects[0]?.id ?? '';
+                    let lowestScore: number | null = null;
+                    for (const sub of courseSubjects) {
+                      const subRes = computeStudentSubjectGrades(
+                        student.id,
+                        sub.id,
+                        state.activePeriodId,
+                        state.activities,
+                        state.grades,
+                        state.evaluationModel
+                      );
+                      if (
+                        subRes.finalScore !== null &&
+                        (lowestScore === null || subRes.finalScore < lowestScore)
+                      ) {
+                        lowestScore = subRes.finalScore;
+                        targetSubjectId = sub.id;
+                      }
+                    }
+                    const existingAlert = (state.earlyAlerts ?? []).some(
+                      (a) =>
+                        a.studentId === student.id &&
+                        a.periodId === state.activePeriodId
+                    );
+
+                    return (
+                      <div
+                        key={student.id}
+                        className="py-2.5 flex items-center justify-between gap-4 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900 truncate">
+                            {student.fullName}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {course?.name} · Rep. {student.guardianName} ({student.guardianPhone})
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {course?.name} · Rep. {student.guardianName} ({student.guardianPhone})
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <span
+                            className={`text-xs font-medium tabular-nums ${
+                              qualitative.tone === 'red' ? 'text-red-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {qualitative.code} · {average?.toFixed(2)}
+                          </span>
+                          {onActivateEarlyAlert && targetSubjectId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onActivateEarlyAlert({
+                                  studentId: student.id,
+                                  courseId: student.courseId,
+                                  subjectId: targetSubjectId,
+                                  periodId: state.activePeriodId,
+                                  initialScore: Number(
+                                    (lowestScore ?? average ?? 0).toFixed(2)
+                                  ),
+                                  moment: 'cierre_sumativa',
+                                  evalOrigin: 'sumativa_refuerzo',
+                                })
+                              }
+                              className={`px-2 py-1 text-[11px] font-semibold rounded-md border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                                existingAlert
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                  : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                              }`}
+                            >
+                              <ShieldAlert className="w-3 h-3 shrink-0" />
+                              <span>{existingAlert ? 'En RAT' : 'Activar RAT'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenMobilePreview(student.id)}
+                            className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                          >
+                            Ver en App
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <span
-                          className={`text-xs font-medium tabular-nums ${
-                            qualitative.tone === 'red' ? 'text-red-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {qualitative.code} · {average?.toFixed(2)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onOpenMobilePreview(student.id)}
-                          className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-                        >
-                          Ver en App
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
