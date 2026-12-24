@@ -480,8 +480,17 @@ service cloud.firestore {
         validCreateTimestamps(incoming());
       allow update: if isVerified() && isValidId(schoolId) &&
         isValidSchool(incoming()) &&
-        isOwnerOrAdmin(existing()) &&
-        validUpdateImmutables() && (
+        (isAdmin() || isOwnerOrAdmin(existing())) &&
+        (
+          validUpdateImmutables() ||
+          (
+            isAdmin() &&
+            incoming().ownerId == schoolId &&
+            incoming().createdAt is timestamp &&
+            incoming().updatedAt is timestamp &&
+            incoming().updatedAt == request.time
+          )
+        ) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['activePeriodId', 'periods', 'evaluationModel', 'mieeConfig', 'institutionName', 'academicYear', 'updatedAt'])
         );

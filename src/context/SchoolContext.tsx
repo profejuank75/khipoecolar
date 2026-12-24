@@ -954,45 +954,225 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     migrationRanRef.current = uid;
 
     (async () => {
+      const rootRef = doc(db, 'schools', uid);
       try {
-        const rootRef = doc(db, 'schools', uid);
         const rootSnap = await getDoc(rootRef);
         if (rootSnap.exists()) {
-          const rootData = rootSnap.data();
-          const patch: Record<string, unknown> = {};
-          if (!rootData.institutionName || rootData.institutionName === LEGACY_SCHOOL_NAME) {
-            patch.institutionName = DEFAULT_SCHOOL_NAME;
-          }
-          if (!rootData.mieeConfig) {
-            patch.mieeConfig = serializeMieeConfig(DEFAULT_ANDES_MIEE_CONFIG);
-          }
-          if (Object.keys(patch).length > 0) {
-            await updateDoc(rootRef, {
-              ...patch,
+          const rootData = rootSnap.data() as Record<string, unknown>;
+          const allowedSchoolKeys = new Set([
+            'institutionName',
+            'academicYear',
+            'activePeriodId',
+            'evaluationModel',
+            'mieeConfig',
+            'periods',
+            'ownerId',
+            'createdAt',
+            'updatedAt',
+          ]);
+          const hasUnknownRootKeys = Object.keys(rootData).some((k) => !allowedSchoolKeys.has(k));
+          const hasValidCreatedAt =
+            Boolean(rootData.createdAt) &&
+            typeof rootData.createdAt === 'object' &&
+            typeof (rootData.createdAt as { toMillis?: unknown }).toMillis === 'function';
+          const rawEval =
+            rootData.evaluationModel && typeof rootData.evaluationModel === 'object'
+              ? (rootData.evaluationModel as Record<string, unknown>)
+              : {};
+          const rawWeights =
+            rawEval.weights && typeof rawEval.weights === 'object'
+              ? (rawEval.weights as Record<string, unknown>)
+              : {};
+          const allowedEvalKeys = new Set([
+            'presetId',
+            'lawReferenceName',
+            'regimeLabel',
+            'scaleMax',
+            'passingScore',
+            'weights',
+            'mieeReinforcementMode',
+          ]);
+          const requiredWeightKeys = [
+            'tarea',
+            'leccion',
+            'taller',
+            'proyecto',
+            'interdisciplinar',
+            'examen',
+          ];
+          const hasValidEvalModel =
+            Object.keys(rawEval).every((k) => allowedEvalKeys.has(k)) &&
+            typeof rawEval.presetId === 'string' &&
+            rawEval.presetId.length <= 40 &&
+            typeof rawEval.lawReferenceName === 'string' &&
+            rawEval.lawReferenceName.length <= 160 &&
+            typeof rawEval.regimeLabel === 'string' &&
+            rawEval.regimeLabel.length <= 160 &&
+            typeof rawEval.scaleMax === 'number' &&
+            rawEval.scaleMax > 0 &&
+            rawEval.scaleMax <= 100 &&
+            typeof rawEval.passingScore === 'number' &&
+            rawEval.passingScore >= 0 &&
+            rawEval.passingScore <= 100 &&
+            (!('mieeReinforcementMode' in rawEval) ||
+              rawEval.mieeReinforcementMode === 'insumo_adicional' ||
+              rawEval.mieeReinforcementMode === 'promedio_insumo_tope_7') &&
+            Object.keys(rawWeights).length === requiredWeightKeys.length &&
+            requiredWeightKeys.every((k) => typeof rawWeights[k] === 'number');
+
+          const rawPeriods = Array.isArray(rootData.periods) ? rootData.periods : [];
+          const hasValidPeriods =
+            rawPeriods.length >= 1 &&
+            rawPeriods.length <= 6 &&
+            Boolean(rawPeriods[0]) &&
+            typeof rawPeriods[0] === 'object';
+          const rawActivePeriodId =
+            typeof rootData.activePeriodId === 'string' ? rootData.activePeriodId : '';
+          const hasValidActivePeriod =
+            /^[a-zA-Z0-9_-]+$/.test(rawActivePeriodId) && rawActivePeriodId.length <= 128;
+          const rawAcademicYear =
+            typeof rootData.academicYear === 'string' ? rootData.academicYear.trim() : '';
+          const hasValidAcademicYear = rawAcademicYear.length >= 4 && rawAcademicYear.length <= 32;
+          const rawInstName =
+            typeof rootData.institutionName === 'string' ? rootData.institutionName.trim() : '';
+          const needsInstNameFix =
+            rawInstName.length < 2 || rawInstName === LEGACY_SCHOOL_NAME;
+          const hasValidOwner = rootData.ownerId === uid;
+          const needsMieeBackfill = !rootData.mieeConfig || typeof rootData.mieeConfig !== 'object';
+
+          const needsFullRewrite =
+            hasUnknownRootKeys ||
+            !hasValidCreatedAt ||
+            !hasValidEvalModel ||
+            !hasValidPeriods ||
+            !hasValidActivePeriod ||
+            !hasValidAcademicYear ||
+            !hasValidOwner;
+
+          if (needsFullRewrite) {
+            const fallbackModel = LAW_PRESETS.loei_trimestral_70_30;
+            const safePeriods = hasValidPeriods
+              ? rawPeriods.slice(0, 6)
+              : INITIAL_SCHOOL_STATE.periods.slice(0, 6);
+            const firstPeriodId =
+              safePeriods[0] && typeof safePeriods[0] === 'object'
+                ? String((safePeriods[0] as Record<string, unknown>).id ?? '')
+                : '';
+            const safePeriodId = hasValidActivePeriod
+              ? rawActivePeriodId
+              : normalizeSlotIdPart(firstPeriodId) || 'per-t1';
+            const canonicalMiee = serializeMieeConfig(
+              !needsMieeBackfill
+                ? {
+                    ...DEFAULT_ANDES_MIEE_CONFIG,
+                    ...(rootData.mieeConfig as Partial<MieeConfig>),
+                  }
+                : DEFAULT_ANDES_MIEE_CONFIG
+            );
+
+            await setDoc(rootRef, {
+              institutionName: needsInstNameFix
+                ? DEFAULT_SCHOOL_NAME
+                : cleanMinStr(rawInstName, 160, DEFAULT_SCHOOL_NAME),
+              academicYear: hasValidAcademicYear ? rawAcademicYear : '2026 - 2027',
+              activePeriodId: safePeriodId,
+              evaluationModel: {
+                presetId: cleanStr(
+                  typeof rawEval.presetId === 'string' ? rawEval.presetId : undefined,
+                  40,
+                  fallbackModel.presetId
+                ),
+                lawReferenceName: cleanStr(
+                  typeof rawEval.lawReferenceName === 'string'
+                    ? rawEval.lawReferenceName
+                    : undefined,
+                  160,
+                  fallbackModel.lawReferenceName
+                ),
+                regimeLabel: cleanStr(
+                  typeof rawEval.regimeLabel === 'string' ? rawEval.regimeLabel : undefined,
+                  160,
+                  fallbackModel.regimeLabel
+                ),
+                scaleMax:
+                  typeof rawEval.scaleMax === 'number' &&
+                  rawEval.scaleMax > 0 &&
+                  rawEval.scaleMax <= 100
+                    ? rawEval.scaleMax
+                    : fallbackModel.scaleMax,
+                passingScore:
+                  typeof rawEval.passingScore === 'number' &&
+                  rawEval.passingScore >= 0 &&
+                  rawEval.passingScore <= 100
+                    ? rawEval.passingScore
+                    : fallbackModel.passingScore,
+                mieeReinforcementMode:
+                  rawEval.mieeReinforcementMode === 'promedio_insumo_tope_7'
+                    ? 'promedio_insumo_tope_7'
+                    : 'insumo_adicional',
+                weights: {
+                  tarea: typeof rawWeights.tarea === 'number' ? rawWeights.tarea : 25,
+                  leccion: typeof rawWeights.leccion === 'number' ? rawWeights.leccion : 25,
+                  taller: typeof rawWeights.taller === 'number' ? rawWeights.taller : 10,
+                  proyecto: typeof rawWeights.proyecto === 'number' ? rawWeights.proyecto : 10,
+                  interdisciplinar:
+                    typeof rawWeights.interdisciplinar === 'number'
+                      ? rawWeights.interdisciplinar
+                      : 10,
+                  examen: typeof rawWeights.examen === 'number' ? rawWeights.examen : 20,
+                },
+              },
+              mieeConfig: canonicalMiee,
+              periods: safePeriods,
+              ownerId: uid,
+              createdAt: hasValidCreatedAt ? rootData.createdAt : serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+          } else {
+            const patch: Record<string, unknown> = {};
+            if (needsInstNameFix) {
+              patch.institutionName = DEFAULT_SCHOOL_NAME;
+            }
+            if (needsMieeBackfill) {
+              patch.mieeConfig = serializeMieeConfig(DEFAULT_ANDES_MIEE_CONFIG);
+            }
+            if (Object.keys(patch).length > 0) {
+              await updateDoc(rootRef, {
+                ...patch,
+                updatedAt: serverTimestamp(),
+              });
+            }
           }
         }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`);
+      }
 
-        const secSeed = INITIAL_SCHOOL_STATE.teachers.find((t) => t.id === 'tch-sec');
-        if (secSeed) {
+      const secSeed = INITIAL_SCHOOL_STATE.teachers.find((t) => t.id === 'tch-sec');
+      if (secSeed) {
+        const secPath = `schools/${uid}/teachers/${secSeed.id}`;
+        try {
           const secRef = doc(db, 'schools', uid, 'teachers', secSeed.id);
           const secSnap = await getDoc(secRef);
           if (!secSnap.exists()) {
             await setDoc(secRef, {
               cedula: cleanStr(secSeed.cedula, 10),
-              fullName: cleanStr(secSeed.fullName, 120),
-              title: cleanStr(secSeed.title, 120),
-              specialty: cleanStr(secSeed.specialty, 160),
+              fullName: cleanMinStr(secSeed.fullName, 120, 'Secretaria General'),
+              title: cleanMinStr(secSeed.title, 120, 'Secretaria General'),
+              specialty: cleanMinStr(
+                secSeed.specialty,
+                160,
+                'Gestión Documental, Archivo y Matriz Institucional'
+              ),
               roles: secSeed.roles,
               ownerId: uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, secPath);
         }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `schools/${uid}`);
       }
     })();
   }, [authReady, firebaseUser, cloudHasData]);
