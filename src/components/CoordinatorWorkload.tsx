@@ -39,6 +39,7 @@ import {
   generateTeachersCsvTemplate,
   parseTeachersCsv,
 } from '../utils/teacherCsv';
+import { describeAuthError } from '../firebase';
 import { Avatar } from './Avatar';
 import { MieeConfigPanel } from './MieeConfigPanel';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
@@ -182,6 +183,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     cloudConnected,
     cloudSyncing,
     refreshTeachersFromCloud,
+    importBackupState,
   } = useSchool();
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -233,8 +235,9 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [quickCustomSubName, setQuickCustomSubName] = useState('');
   const [quickHours, setQuickHours] = useState('2');
 
-  // CSV import state
+  // CSV & full JSON backup import state
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const [csvFileName, setCsvFileName] = useState('');
   const [csvParsed, setCsvParsed] = useState<ParsedTeachersCsvResult | null>(null);
   const [csvImporting, setCsvImporting] = useState(false);
@@ -449,14 +452,60 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
           'success'
         );
       }
-    } catch {
-      showFeedback(
-        'No se pudo conectar a la nube en este momento. Verifica tu sesión de Google o importa el archivo CSV de docentes.',
-        'error'
-      );
+    } catch (err) {
+      showFeedback(describeAuthError(err), 'error');
     } finally {
       setReloadingCloud(false);
     }
+  };
+
+  const handleExportBackup = () => {
+    try {
+      const payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        data: state,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `respaldo_khipuescolar_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showFeedback(
+        `Respaldo completo descargado (${state.teachers.length} docentes, ${state.courses.length} cursos, ${state.subjects.length} asignaciones).`
+      );
+    } catch {
+      showFeedback('No se pudo generar el archivo de respaldo en este navegador.', 'error');
+    }
+  };
+
+  const handleImportBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result ?? ''));
+        const res = importBackupState(parsed);
+        showFeedback(res.message, res.ok ? 'success' : 'error');
+      } catch {
+        showFeedback(
+          'El archivo no tiene un formato JSON válido. Selecciona un respaldo (.json) exportado desde KhipuEscolar.',
+          'error'
+        );
+      }
+    };
+    reader.onerror = () => {
+      showFeedback('No se pudo leer el archivo seleccionado.', 'error');
+    };
+    reader.readAsText(file, 'utf-8');
   };
 
   const openCreateTeacherForm = () => {
@@ -1429,17 +1478,47 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportBackupFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+              title="Descargar copia completa de docentes, cursos, materias, horarios y notas"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span>Exportar Respaldo (.json)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => backupFileInputRef.current?.click()}
+              className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+              title="Cargar copia completa sin iniciar sesión con Google"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Importar Respaldo (.json)</span>
+            </button>
             <button
               type="button"
               disabled={reloadingCloud || cloudSyncing}
               onClick={handleReloadTeachersFromCloud}
-              className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap border ${
+                cloudConnected
+                  ? 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100'
+                  : 'hidden sm:inline-flex text-slate-600 bg-slate-50 border-slate-200 hover:bg-slate-100'
+              }`}
+              title="Solo para el dispositivo principal del administrador"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${reloadingCloud || cloudSyncing ? 'animate-spin' : ''}`}
               />
               <span>
-                {cloudConnected ? 'Recargar / Respaldar Docentes' : 'Cargar Docentes de la Nube'}
+                {cloudConnected ? 'Recargar Nube (Admin)' : 'Nube (Solo Admin)'}
               </span>
             </button>
             {teacherFilter !== 'all' && (
@@ -1455,24 +1534,24 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
         </div>
 
         {!cloudConnected && state.teachers.length <= 2 && (
-          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 text-xs text-amber-900">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-slate-800">
+              <AlertCircle className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
               <span>
-                En este navegador solo aparecen los <strong>{state.teachers.length} perfiles base</strong>{' '}
-                locales porque la sincronización con la nube no está activa. Pulsa{' '}
-                <strong>Cargar Docentes de la Nube</strong> o importa tu archivo CSV para mostrar a
-                todos los docentes.
+                Por seguridad, no se requiere iniciar sesión con la cuenta Google del administrador
+                en cada celular. Importa un archivo de respaldo (<strong>.json</strong>) con toda la
+                institución o tu <strong>CSV de docentes</strong> para trabajar sin riesgo en este
+                dispositivo.
               </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={reloadingCloud || cloudSyncing}
-                onClick={handleReloadTeachersFromCloud}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+                onClick={() => backupFileInputRef.current?.click()}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                Cargar desde la Nube
+                <Upload className="w-3.5 h-3.5" />
+                <span>Importar Respaldo (.json)</span>
               </button>
               <button
                 type="button"
@@ -1480,7 +1559,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                   setShowCsvPanel(true);
                   setShowTeacherForm(false);
                 }}
-                className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-blue-200 hover:bg-blue-100 rounded-lg whitespace-nowrap"
               >
                 Importar CSV
               </button>

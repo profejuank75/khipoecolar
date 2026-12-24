@@ -1,7 +1,9 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
+  setPersistence,
   signInWithPopup,
   signOut,
   User,
@@ -12,6 +14,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+setPersistence(auth, browserLocalPersistence).catch(() => {});
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
@@ -86,3 +89,24 @@ export async function signInWithGooglePopup(): Promise<User> {
 export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
 }
+
+export function describeAuthError(error: unknown): string {
+  const code = (error as { code?: string })?.code ?? '';
+  switch (code) {
+    case 'auth/popup-blocked':
+      return 'El navegador del celular bloqueó la ventana de Google. Usa "Importar Respaldo (.json)" o "Importar CSV" para evitar iniciar sesión aquí.';
+    case 'auth/popup-closed-by-user':
+      return 'Se canceló el inicio de sesión con Google. Puedes cargar los datos de forma segura con un archivo de respaldo (.json) o CSV.';
+    case 'auth/cancelled-popup-request':
+      return 'Ya había una solicitud de inicio de sesión en curso. Intenta de nuevo o usa un archivo de respaldo (.json).';
+    case 'auth/unauthorized-domain':
+      return 'Este dominio no está autorizado para iniciar sesión con Google. Usa "Importar Respaldo (.json)" o CSV en este dispositivo.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Este navegador no admite ventanas emergentes de Google. Carga los datos mediante un archivo de respaldo (.json) o CSV.';
+    case 'auth/network-request-failed':
+      return 'Sin conexión a internet para validar la sesión de Google. Puedes continuar trabajando localmente con un respaldo (.json) o CSV.';
+    default:
+      return 'No se pudo conectar la sesión del administrador. Por seguridad, en otros dispositivos usa "Importar Respaldo (.json)" o "Importar CSV" sin compartir la cuenta de Google.';
+  }
+}
+

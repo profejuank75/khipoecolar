@@ -390,10 +390,11 @@ const PlatformWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => signInGoogle().catch(() => {})}
+                  title="Sincronización exclusiva del administrador en su equipo de confianza"
                   className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Cloud className="w-3.5 h-3.5" />
-                  <span>Sincronizar Datos Nube</span>
+                  <span>Nube (Solo Admin)</span>
                 </button>
               )}
 

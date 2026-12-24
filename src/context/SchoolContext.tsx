@@ -328,6 +328,11 @@ interface SchoolContextValue {
     actorName?: string
   ) => EarlyAlertCase | null;
   clearSchedule: () => void;
+  importBackupState: (payload: unknown) => {
+    ok: boolean;
+    message: string;
+    counts?: { teachers: number; subjects: number; courses: number; schedule: number };
+  };
   resetDemoData: () => void;
 }
 
@@ -3635,6 +3640,121 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [commitLocal, firebaseUser]);
 
+  const importBackupState = useCallback(
+    (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') {
+        return { ok: false, message: 'El archivo seleccionado no es un respaldo válido.' };
+      }
+      const raw = payload as Record<string, unknown>;
+      const candidate =
+        raw.data && typeof raw.data === 'object'
+          ? (raw.data as Record<string, unknown>)
+          : raw;
+
+      const rawTeachers = Array.isArray(candidate.teachers)
+        ? (candidate.teachers as TeacherProfile[])
+        : null;
+      const rawCourses = Array.isArray(candidate.courses)
+        ? (candidate.courses as Course[])
+        : null;
+      const rawSubjects = Array.isArray(candidate.subjects)
+        ? (candidate.subjects as Subject[])
+        : null;
+
+      if (!rawTeachers || !rawCourses || !rawSubjects) {
+        return {
+          ok: false,
+          message:
+            'El respaldo no contiene las listas requeridas de docentes, cursos y asignaturas.',
+        };
+      }
+
+      const validTeachers = rawTeachers
+        .filter((t) => t && typeof t === 'object' && typeof t.fullName === 'string' && typeof t.cedula === 'string')
+        .map((t) => ({
+          ...t,
+          id: cleanStr(t.id, 120) || `tch-${cleanStr(t.cedula, 10)}`,
+          cedula: cleanStr(t.cedula, 10),
+          password: (t.password || t.cedula || '').trim(),
+          roles: Array.isArray(t.roles) && t.roles.length > 0 ? t.roles : (['docente'] as TeacherProfile['roles']),
+        }));
+
+      const { teachers: mergedTeachers } = mergeMandatoryTeachers(validTeachers);
+      const validCourses = rawCourses.filter(
+        (c) => c && typeof c === 'object' && typeof c.id === 'string' && typeof c.name === 'string'
+      );
+      const validSubjects = rawSubjects.filter(
+        (s) => s && typeof s === 'object' && typeof s.id === 'string' && typeof s.courseId === 'string'
+      );
+      const validSchedule = Array.isArray(candidate.schedule)
+        ? (candidate.schedule as ScheduleSlot[]).filter(
+            (sl) => sl && typeof sl === 'object' && typeof sl.courseId === 'string' && typeof sl.subjectId === 'string'
+          )
+        : [];
+
+      deletedSubjectIdsRef.current.clear();
+
+      commitLocal((prev) => ({
+        ...prev,
+        institutionName:
+          typeof candidate.institutionName === 'string' && candidate.institutionName.trim().length >= 2
+            ? cleanStr(candidate.institutionName, 160, DEFAULT_SCHOOL_NAME)
+            : prev.institutionName,
+        academicYear:
+          typeof candidate.academicYear === 'string' && candidate.academicYear.trim().length >= 4
+            ? cleanStr(candidate.academicYear, 32, prev.academicYear)
+            : prev.academicYear,
+        activePeriodId:
+          typeof candidate.activePeriodId === 'string' && candidate.activePeriodId.trim()
+            ? cleanStr(candidate.activePeriodId, 64, prev.activePeriodId)
+            : prev.activePeriodId,
+        periods:
+          Array.isArray(candidate.periods) && candidate.periods.length > 0
+            ? (candidate.periods as SchoolState['periods']).slice(0, 6)
+            : prev.periods,
+        evaluationModel:
+          candidate.evaluationModel && typeof candidate.evaluationModel === 'object'
+            ? (candidate.evaluationModel as EvaluationModel)
+            : prev.evaluationModel,
+        mieeConfig:
+          candidate.mieeConfig && typeof candidate.mieeConfig === 'object'
+            ? (candidate.mieeConfig as MieeConfig)
+            : prev.mieeConfig,
+        teachers: mergedTeachers,
+        courses: validCourses.length > 0 ? validCourses : prev.courses,
+        subjects: validSubjects,
+        schedule: validSchedule,
+        students: Array.isArray(candidate.students)
+          ? (candidate.students as Student[])
+          : prev.students,
+        activities: Array.isArray(candidate.activities)
+          ? (candidate.activities as Activity[])
+          : prev.activities,
+        grades: Array.isArray(candidate.grades)
+          ? (candidate.grades as GradeEntry[])
+          : prev.grades,
+        attendance: Array.isArray(candidate.attendance)
+          ? (candidate.attendance as AttendanceRecord[])
+          : prev.attendance,
+        earlyAlerts: Array.isArray(candidate.earlyAlerts)
+          ? (candidate.earlyAlerts as EarlyAlertCase[])
+          : prev.earlyAlerts,
+      }));
+
+      return {
+        ok: true,
+        message: `Respaldo cargado: ${mergedTeachers.length} docentes, ${validSubjects.length} asignaciones y ${validSchedule.length} bloques de horario.`,
+        counts: {
+          teachers: mergedTeachers.length,
+          subjects: validSubjects.length,
+          courses: validCourses.length,
+          schedule: validSchedule.length,
+        },
+      };
+    },
+    [commitLocal]
+  );
+
   const resetDemoData = useCallback(() => {
     persistLocalAndBroadcast(INITIAL_SCHOOL_STATE);
     setState(INITIAL_SCHOOL_STATE);
@@ -3690,6 +3810,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         applyEarlyAlertScoreToGrade,
         emitEarlyAlertReportAndSyncGrade,
         clearSchedule,
+        importBackupState,
         resetDemoData,
       }}
     >
