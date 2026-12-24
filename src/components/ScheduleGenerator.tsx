@@ -210,20 +210,18 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {isManager && (
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm('¿Estás seguro de vaciar todos los horarios guardados?')) {
-                  clearSchedule();
-                  setFeedback({ type: 'ok', message: 'Se han vaciado todos los horarios. Ya puedes crear nuevos.' });
-                }
-              }}
-              className="px-3.5 py-2 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap"
-            >
-              <span>Vaciar Todos los Horarios</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm('¿Deseas vaciar todos los horarios para empezar de cero llenando manualmente cada celda?')) {
+                clearSchedule();
+                setFeedback({ type: 'ok', message: 'Se han vaciado todos los horarios para llenado manual celda por celda.' });
+              }
+            }}
+            className="px-3.5 py-2 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <span>Vaciar Todos los Horarios (Empezar de cero)</span>
+          </button>
           <button
             type="button"
             onClick={handleExportCSV}
@@ -232,36 +230,6 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
             <Download className="w-4 h-4" />
             <span>Exportar CSV</span>
           </button>
-          {viewMode === 'docente' && (
-            <button
-              type="button"
-              onClick={handleGenerateTeacherSchedule}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>{isManager ? 'Generar Horario Docente' : 'Generar Mi Horario'}</span>
-            </button>
-          )}
-          {isManager && (
-            <button
-              type="button"
-              onClick={handleGenerateAll}
-              className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 inline-flex items-center gap-2 whitespace-nowrap"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Generar Todos los Horarios</span>
-            </button>
-          )}
-          {viewMode === 'curso' && (
-            <button
-              type="button"
-              onClick={handleAutoGenerate}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>{isManager ? 'Generar Horario Automático' : 'Generar Mi Horario'}</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -437,9 +405,7 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
             <div className="text-xs text-slate-500 flex items-center gap-2">
               <Calendar className="w-4 h-4 text-slate-400" />
               <span>
-                {isManager
-                  ? 'Haz clic en cualquier celda para asignar o modificar la materia'
-                  : 'Usa "Generar Mi Horario" para ubicar automáticamente tu carga horaria asignada'}
+                Haz clic en cualquier celda para colocar manualmente tu materia o curso asignado (Llenado celda por celda).
               </span>
             </div>
           </div>
@@ -566,24 +532,21 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
                                     onBlur={() => setEditingCell(null)}
                                     className="w-full text-xs p-1.5 border border-blue-600 rounded-md bg-white focus:outline-none"
                                   >
-                                    <option value="">— Hora libre —</option>
-                                    {(isManager
-                                      ? courseSubjects
-                                      : courseSubjects.filter(
-                                          (sub) => sub.teacherId === selectedTeacher?.id
-                                        )
-                                    ).map((sub) => {
+                                    <option value="">— Hora libre (vaciar) —</option>
+                                    {courseSubjects.map((sub) => {
+                                      const assignedTeacher = state.teachers.find((t) => t.id === sub.teacherId);
+                                      const teacherLabel = assignedTeacher ? ` (${assignedTeacher.fullName})` : '';
                                       const busyElsewhere = otherCoursesSlots.some(
                                         (o) =>
                                           o.day === day &&
                                           o.blockIndex === block.index &&
                                           o.teacherName.trim().toLowerCase() ===
-                                            sub.teacherName.trim().toLowerCase()
+                                            (assignedTeacher?.fullName ?? '').trim().toLowerCase()
                                       );
                                       return (
                                         <option key={sub.id} value={sub.id}>
-                                          {sub.shortCode} · {sub.name}
-                                          {busyElsewhere ? ' (Docente ocupado)' : ''}
+                                          {sub.name}{teacherLabel}
+                                          {busyElsewhere ? ' [Docente ocupado]' : ''}
                                         </option>
                                       );
                                     })}
@@ -592,7 +555,6 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
                               ) : (
                                 <button
                                   type="button"
-                                  disabled={!isManager && !(subj && subj.teacherId === selectedTeacher?.id) && Boolean(subj)}
                                   onClick={() =>
                                     setEditingCell({ day, blockIndex: block.index })
                                   }
