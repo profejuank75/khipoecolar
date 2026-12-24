@@ -6,13 +6,29 @@ import {
   SCHOOL_TIME_BLOCKS,
   getCourseTimeBlocks,
 } from '../utils/evaluation';
-import { DayOfWeek } from '../types/education';
+import { DayOfWeek, TeacherProfile, UserRole, isManagementRole } from '../types/education';
 
-export const ScheduleGenerator: React.FC = () => {
-  const { state, regenerateCourseSchedule, updateScheduleSlot, clearSchedule } = useSchool();
+interface ScheduleGeneratorProps {
+  currentTeacher?: TeacherProfile;
+  activeRole?: UserRole;
+}
+
+export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
+  currentTeacher,
+  activeRole = 'coordinador',
+}) => {
+  const {
+    state,
+    regenerateCourseSchedule,
+    regenerateAllSchedules,
+    regenerateTeacherSchedule,
+    updateScheduleSlot,
+    clearSchedule,
+  } = useSchool();
+  const isManager = isManagementRole(activeRole);
   const [viewMode, setViewMode] = useState<'docente' | 'curso'>('docente');
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(
-    state.teachers[0]?.id ?? ''
+    currentTeacher?.id ?? state.teachers[0]?.id ?? ''
   );
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
     state.courses[0]?.id ?? ''
@@ -28,8 +44,13 @@ export const ScheduleGenerator: React.FC = () => {
 
   const selectedCourse =
     state.courses.find((c) => c.id === selectedCourseId) ?? state.courses[0];
-  const selectedTeacher =
-    state.teachers.find((t) => t.id === selectedTeacherId) ?? state.teachers[0];
+  const selectedTeacher = isManager
+    ? state.teachers.find((t) => t.id === selectedTeacherId) ??
+      (currentTeacher ? state.teachers.find((t) => t.id === currentTeacher.id) : undefined) ??
+      state.teachers[0]
+    : (currentTeacher ? state.teachers.find((t) => t.id === currentTeacher.id) : undefined) ??
+      state.teachers.find((t) => t.id === selectedTeacherId) ??
+      state.teachers[0];
 
   const courseSubjects = state.subjects.filter((s) => s.courseId === selectedCourse?.id);
   const courseSlots = state.schedule.filter((s) => s.courseId === selectedCourse?.id);
@@ -49,6 +70,10 @@ export const ScheduleGenerator: React.FC = () => {
 
   const handleAutoGenerate = () => {
     if (!selectedCourse) return;
+    if (!isManager && selectedTeacher) {
+      handleGenerateTeacherSchedule();
+      return;
+    }
     const { unplacedHours } = regenerateCourseSchedule(selectedCourse.id);
     if (unplacedHours.length === 0) {
       setFeedback({
@@ -62,6 +87,55 @@ export const ScheduleGenerator: React.FC = () => {
       setFeedback({
         type: 'warn',
         message: `Generado con restricciones de cruce horario docente: ${detail}. Puedes ajustar bloques manualmente.`,
+      });
+    }
+  };
+
+  const handleGenerateAll = () => {
+    const { totalPlaced, unplacedHours } = regenerateAllSchedules();
+    if (unplacedHours.length === 0) {
+      setFeedback({
+        type: 'ok',
+        message: `Horarios generados para todos los cursos (${totalPlaced} horas ubicadas sin choques docentes).`,
+      });
+    } else {
+      const detail = unplacedHours
+        .slice(0, 4)
+        .map((u) => `${u.courseName} · ${u.subjectName} (${u.remaining}h)`)
+        .join(', ');
+      setFeedback({
+        type: 'warn',
+        message: `Se ubicaron ${totalPlaced} horas con ${unplacedHours.length} cruces pendientes: ${detail}.`,
+      });
+    }
+  };
+
+  const handleGenerateTeacherSchedule = () => {
+    if (!selectedTeacher) return;
+    const assignedCount = state.subjects.filter(
+      (s) => s.teacherId === selectedTeacher.id
+    ).length;
+    if (assignedCount === 0) {
+      setFeedback({
+        type: 'warn',
+        message: `${selectedTeacher.fullName} aún no tiene cursos ni materias asignadas. Solicita la carga horaria a Coordinación o Secretaría.`,
+      });
+      return;
+    }
+    const { placedCount, unplacedHours } = regenerateTeacherSchedule(selectedTeacher.id);
+    if (unplacedHours.length === 0) {
+      setFeedback({
+        type: 'ok',
+        message: `Horario generado para ${selectedTeacher.fullName}: ${placedCount} horas semanales ubicadas sin choques.`,
+      });
+    } else {
+      const detail = unplacedHours
+        .slice(0, 4)
+        .map((u) => `${u.courseName} · ${u.subjectName} (${u.remaining}h)`)
+        .join(', ');
+      setFeedback({
+        type: 'warn',
+        message: `Se ubicaron ${placedCount} horas para ${selectedTeacher.fullName}. Pendientes por falta de bloques libres: ${detail}.`,
       });
     }
   };
@@ -136,18 +210,20 @@ export const ScheduleGenerator: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm('¿Estás seguro de vaciar todos los horarios guardados?')) {
-                clearSchedule();
-                setFeedback({ type: 'ok', message: 'Se han vaciado todos los horarios. Ya puedes crear nuevos.' });
-              }
-            }}
-            className="px-3.5 py-2 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap"
-          >
-            <span>Vaciar Todos los Horarios</span>
-          </button>
+          {isManager && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm('¿Estás seguro de vaciar todos los horarios guardados?')) {
+                  clearSchedule();
+                  setFeedback({ type: 'ok', message: 'Se han vaciado todos los horarios. Ya puedes crear nuevos.' });
+                }
+              }}
+              className="px-3.5 py-2 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <span>Vaciar Todos los Horarios</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportCSV}
@@ -156,6 +232,26 @@ export const ScheduleGenerator: React.FC = () => {
             <Download className="w-4 h-4" />
             <span>Exportar CSV</span>
           </button>
+          {viewMode === 'docente' && (
+            <button
+              type="button"
+              onClick={handleGenerateTeacherSchedule}
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>{isManager ? 'Generar Horario Docente' : 'Generar Mi Horario'}</span>
+            </button>
+          )}
+          {isManager && (
+            <button
+              type="button"
+              onClick={handleGenerateAll}
+              className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Generar Todos los Horarios</span>
+            </button>
+          )}
           {viewMode === 'curso' && (
             <button
               type="button"
@@ -163,7 +259,7 @@ export const ScheduleGenerator: React.FC = () => {
               className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap"
             >
               <RefreshCw className="w-4 h-4" />
-              <span>Generar Horario Automático</span>
+              <span>{isManager ? 'Generar Horario Automático' : 'Generar Mi Horario'}</span>
             </button>
           )}
         </div>
@@ -202,7 +298,7 @@ export const ScheduleGenerator: React.FC = () => {
           </button>
         </div>
 
-        {viewMode === 'docente' && state.teachers.length > 1 && (
+        {viewMode === 'docente' && isManager && state.teachers.length > 1 && (
           <select
             value={selectedTeacher?.id ?? ''}
             onChange={(e) => setSelectedTeacherId(e.target.value)}
@@ -216,6 +312,23 @@ export const ScheduleGenerator: React.FC = () => {
           </select>
         )}
       </div>
+
+      {feedback && (
+        <div
+          className={`p-4 rounded-xl border text-sm flex items-start gap-3 ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50/70 border-amber-200 text-amber-900'
+          }`}
+        >
+          {feedback.type === 'ok' ? (
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+          )}
+          <span>{feedback.message}</span>
+        </div>
+      )}
 
       {viewMode === 'docente' && selectedTeacher ? (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
@@ -323,26 +436,13 @@ export const ScheduleGenerator: React.FC = () => {
 
             <div className="text-xs text-slate-500 flex items-center gap-2">
               <Calendar className="w-4 h-4 text-slate-400" />
-              <span>Haz clic en cualquier celda para asignar o modificar la materia</span>
+              <span>
+                {isManager
+                  ? 'Haz clic en cualquier celda para asignar o modificar la materia'
+                  : 'Usa "Generar Mi Horario" para ubicar automáticamente tu carga horaria asignada'}
+              </span>
             </div>
           </div>
-
-          {feedback && (
-            <div
-              className={`p-4 rounded-xl border text-sm flex items-start gap-3 ${
-                feedback.type === 'ok'
-                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50/70 border-amber-200 text-amber-900'
-              }`}
-            >
-              {feedback.type === 'ok' ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-              )}
-              <span>{feedback.message}</span>
-            </div>
-          )}
 
           {/* Subject Weekly Balance Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -467,7 +567,12 @@ export const ScheduleGenerator: React.FC = () => {
                                     className="w-full text-xs p-1.5 border border-blue-600 rounded-md bg-white focus:outline-none"
                                   >
                                     <option value="">— Hora libre —</option>
-                                    {courseSubjects.map((sub) => {
+                                    {(isManager
+                                      ? courseSubjects
+                                      : courseSubjects.filter(
+                                          (sub) => sub.teacherId === selectedTeacher?.id
+                                        )
+                                    ).map((sub) => {
                                       const busyElsewhere = otherCoursesSlots.some(
                                         (o) =>
                                           o.day === day &&
@@ -487,6 +592,7 @@ export const ScheduleGenerator: React.FC = () => {
                               ) : (
                                 <button
                                   type="button"
+                                  disabled={!isManager && !(subj && subj.teacherId === selectedTeacher?.id) && Boolean(subj)}
                                   onClick={() =>
                                     setEditingCell({ day, blockIndex: block.index })
                                   }

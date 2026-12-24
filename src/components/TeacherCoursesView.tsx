@@ -15,6 +15,7 @@ import {
   Scale,
   ShieldAlert,
   PlayCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import {
@@ -43,7 +44,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   onSwitchToCoordinator,
   onNavigateSection,
 }) => {
-  const { state } = useSchool();
+  const { state, regenerateTeacherSchedule } = useSchool();
   const [searchTerm, setSearchTerm] = useState('');
   const [stageFilter, setStageFilter] = useState<
     'all' | 'egb_inicial_media' | 'egb_superior_bgu'
@@ -54,6 +55,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   );
   const [currentMonthDate, setCurrentMonthDate] = useState(new Date(2026, 11, 1)); // December 2026
   const [showNormativaModal, setShowNormativaModal] = useState(false);
+  const [scheduleFeedback, setScheduleFeedback] = useState<string | null>(null);
 
   const tutorCourse = teacher.tutorCourseId
     ? state.courses.find((c) => c.id === teacher.tutorCourseId)
@@ -121,24 +123,43 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
   // Dynamic lookup from state.schedule so coordinator edits update instantly
   const getScheduleCell = (day: string, blockIndex: number, start: string) => {
-    if (start === '10:00') return { label: 'RECESO ESCUELA (1.º a 7.º EGB)', recess: true };
-    if (start === '10:40') return { label: 'RECESO COLEGIO (8.º EGB a 3.º BGU)', recess: true };
-
     const slot = state.schedule.find(
       (s) => s.day === day && s.blockIndex === blockIndex && teacherSubjectIds.has(s.subjectId)
     );
-    if (!slot) return null;
+    if (slot) {
+      const course = state.courses.find((c) => c.id === slot.courseId);
+      const subject = state.subjects.find((s) => s.id === slot.subjectId);
+      if (course && subject) {
+        return {
+          label: `${course.shortName}\n${subject.name.toUpperCase()}`,
+          courseId: course.id,
+          subjectId: subject.id,
+          highlight: true,
+        };
+      }
+    }
 
-    const course = state.courses.find((c) => c.id === slot.courseId);
-    const subject = state.subjects.find((s) => s.id === slot.subjectId);
-    if (!course || !subject) return null;
+    if (start === '10:00') return { label: 'RECESO ESCUELA (1.º a 7.º EGB)', recess: true };
+    if (start === '10:40') return { label: 'RECESO COLEGIO (8.º EGB a 3.º BGU)', recess: true };
+    return null;
+  };
 
-    return {
-      label: `${course.shortName}\n${subject.name.toUpperCase()}`,
-      courseId: course.id,
-      subjectId: subject.id,
-      highlight: true,
-    };
+  const handleGenerateOwnSchedule = () => {
+    const { placedCount, unplacedHours } = regenerateTeacherSchedule(teacher.id);
+    if (unplacedHours.length === 0) {
+      setScheduleFeedback(
+        `Horario generado correctamente: ${placedCount} horas semanales ubicadas sin choques.`
+      );
+    } else {
+      const detail = unplacedHours
+        .slice(0, 3)
+        .map((u) => `${u.courseName} · ${u.subjectName} (${u.remaining}h)`)
+        .join(', ');
+      setScheduleFeedback(
+        `Se ubicaron ${placedCount} horas. Pendientes por falta de bloques libres: ${detail}.`
+      );
+    }
+    window.setTimeout(() => setScheduleFeedback(null), 7000);
   };
 
   return (
@@ -430,7 +451,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
         {/* Weekly Course Schedule matching exact monochrome table reference */}
         <div className="bg-white border border-slate-300 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <h3 className="text-sm font-display font-bold text-slate-900 flex items-center gap-2">
                 <Clock className="w-4 h-4 text-slate-700" />
@@ -440,10 +461,28 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
                 Clic en cualquier hora de clase para abrir el curso y gestionar actividades o notas.
               </p>
             </div>
-            <span className="text-xs font-medium px-2.5 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded-full">
-              Periodo Lectivo 2026-2027
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {totalWeeklyHours > 0 && (
+                <button
+                  type="button"
+                  onClick={handleGenerateOwnSchedule}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Generar mi horario</span>
+                </button>
+              )}
+              <span className="text-xs font-medium px-2.5 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded-full">
+                Periodo Lectivo 2026-2027
+              </span>
+            </div>
           </div>
+
+          {scheduleFeedback && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900">
+              {scheduleFeedback}
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse border border-slate-300">

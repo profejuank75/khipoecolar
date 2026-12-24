@@ -46,6 +46,7 @@ import {
   computeEarlyAlertFinalScore,
   computeRatBlockSimulation,
   generateConflictFreeSchedule,
+  getCourseTimeBlocks,
   normalizeSlotIdPart,
   truncateToTwoDecimals,
 } from '../utils/evaluation';
@@ -247,6 +248,14 @@ interface SchoolContextValue {
   updateStudent: (student: Student) => void;
   regenerateCourseSchedule: (courseId: string) => {
     unplacedHours: { subjectName: string; remaining: number }[];
+  };
+  regenerateAllSchedules: () => {
+    totalPlaced: number;
+    unplacedHours: { courseName: string; subjectName: string; remaining: number }[];
+  };
+  regenerateTeacherSchedule: (teacherId: string) => {
+    placedCount: number;
+    unplacedHours: { courseName: string; subjectName: string; remaining: number }[];
   };
   updateScheduleSlot: (
     courseId: string,
@@ -602,6 +611,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (updater: (prev: SchoolState) => SchoolState) => {
       setState((prev) => {
         const next = updater(prev);
+        stateRef.current = next;
         persistLocalAndBroadcast(next);
         return next;
       });
@@ -788,7 +798,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setState((prev) => ({ ...prev, students: items }));
     });
 
-    subscribeSubcollection<ScheduleSlot>('scheduleSlots', 300, (items) => {
+    subscribeSubcollection<ScheduleSlot>('scheduleSlots', 1000, (items) => {
       setState((prev) => ({ ...prev, schedule: items }));
     });
 
@@ -1270,17 +1280,30 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addSubject = useCallback(
     (subject: Omit<Subject, 'id'>) => {
-      const id = `sub-${Date.now()}`;
+      const id = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const safeName = cleanStr(subject.name, 100);
+      if (safeName.length < 2) return;
+      const safeShortCode = cleanStr(subject.shortCode, 10, safeName.slice(0, 4).toUpperCase()) || 'MAT';
+      const safeTeacherName = cleanStr(subject.teacherName, 120, 'Docente');
+      const safeHours = Math.max(1, Math.min(20, Math.round(Number(subject.weeklyHours) || 2)));
       commitLocal((prev) => {
-        const newSub: Subject = { ...subject, id };
+        const newSub: Subject = {
+          ...subject,
+          id,
+          name: safeName,
+          shortCode: safeShortCode,
+          teacherName: safeTeacherName,
+          weeklyHours: safeHours,
+          accentColor: cleanStr(subject.accentColor, 24, '#1d4ed8'),
+        };
         writeCloudDoc('subjects', id, {
           courseId: newSub.courseId,
-          name: cleanStr(newSub.name, 100),
-          shortCode: cleanStr(newSub.shortCode, 10),
+          name: newSub.name,
+          shortCode: newSub.shortCode,
           teacherId: newSub.teacherId,
-          teacherName: cleanStr(newSub.teacherName, 120),
+          teacherName: newSub.teacherName,
           weeklyHours: newSub.weeklyHours,
-          accentColor: cleanStr(newSub.accentColor, 24, '#1d4ed8'),
+          accentColor: newSub.accentColor,
           illustrationType: newSub.illustrationType,
         });
         return { ...prev, subjects: [...prev.subjects, newSub] };
@@ -1976,7 +1999,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 query(
                   collection(db, 'schools', uid, 'scheduleSlots'),
                   where('ownerId', '==', uid),
-                  limit(300)
+                  limit(1000)
                 )
               );
               const existingForCourse = new Set<string>();
@@ -2040,6 +2063,276 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       });
       return { unplacedHours: unplacedResult };
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc]
+  );
+
+  const regenerateAllSchedules = useCallback(() => {
+    const current = stateRef.current;
+    const orderedCourses = [...current.courses].sort((a, b) => a.order - b.order);
+    let accumulatedSlots: ScheduleSlot[] = [];
+    const allUnplaced: { courseName: string; subjectName: string; remaining: number }[] = [];
+
+    for (const course of orderedCourses) {
+      const courseSubjects = current.subjects.filter((s) => s.courseId === course.id);
+      if (courseSubjects.length === 0) continue;
+      const { slots, unplacedHours } = generateConflictFreeSchedule(
+        course.id,
+        course.classroom,
+        courseSubjects,
+        accumulatedSlots,
+        course.stage
+      );
+      accumulatedSlots = [...accumulatedSlots, ...slots];
+      for (const u of unplacedHours) {
+        allUnplaced.push({
+          courseName: course.shortName || course.name,
+          subjectName: u.subjectName,
+          remaining: u.remaining,
+        });
+      }
+    }
+
+    commitLocal((prev) => ({
+      ...prev,
+      schedule: accumulatedSlots,
+    }));
+
+    if (firebaseUser?.emailVerified) {
+      const uid = firebaseUser.uid;
+      ensureSchoolRootDoc(uid, stateRef.current)
+        .then(async () => {
+          const existingSnap = await getDocs(
+            query(
+              collection(db, 'schools', uid, 'scheduleSlots'),
+              where('ownerId', '==', uid),
+              limit(1000)
+            )
+          );
+          const existingById = new Set(existingSnap.docs.map((d) => d.id));
+          const nextById = new Set(accumulatedSlots.map((s) => s.id));
+          const ops: Array<
+            | { kind: 'delete'; ref: ReturnType<typeof doc> }
+            | { kind: 'update'; ref: ReturnType<typeof doc>; data: Record<string, unknown> }
+            | { kind: 'set'; ref: ReturnType<typeof doc>; data: Record<string, unknown> }
+          > = [];
+
+          for (const d of existingSnap.docs) {
+            if (!nextById.has(d.id)) {
+              ops.push({ kind: 'delete', ref: d.ref });
+            }
+          }
+          for (const sl of accumulatedSlots) {
+            const ref = doc(db, 'schools', uid, 'scheduleSlots', sl.id);
+            if (existingById.has(sl.id)) {
+              ops.push({
+                kind: 'update',
+                ref,
+                data: {
+                  day: sl.day,
+                  blockIndex: sl.blockIndex,
+                  subjectId: sl.subjectId,
+                  teacherName: cleanStr(sl.teacherName, 120),
+                  room: cleanStr(sl.room, 80, 'Aula'),
+                  updatedAt: serverTimestamp(),
+                },
+              });
+            } else {
+              ops.push({
+                kind: 'set',
+                ref,
+                data: {
+                  courseId: sl.courseId,
+                  day: sl.day,
+                  blockIndex: sl.blockIndex,
+                  subjectId: sl.subjectId,
+                  teacherName: cleanStr(sl.teacherName, 120),
+                  room: cleanStr(sl.room, 80, 'Aula'),
+                  ownerId: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
+              });
+            }
+          }
+
+          for (let i = 0; i < ops.length; i += 350) {
+            const batch = writeBatch(db);
+            for (const op of ops.slice(i, i + 350)) {
+              if (op.kind === 'delete') batch.delete(op.ref);
+              else if (op.kind === 'update') batch.update(op.ref, op.data);
+              else batch.set(op.ref, op.data);
+            }
+            await batch.commit();
+          }
+        })
+        .catch((err) =>
+          handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/scheduleSlots`)
+        );
+    }
+
+    return { totalPlaced: accumulatedSlots.length, unplacedHours: allUnplaced };
+  }, [commitLocal, firebaseUser, ensureSchoolRootDoc]);
+
+  const regenerateTeacherSchedule = useCallback(
+    (teacherId: string) => {
+      const current = stateRef.current;
+      const teacher = current.teachers.find((t) => t.id === teacherId);
+      if (!teacher) return { placedCount: 0, unplacedHours: [] };
+
+      const teacherSubjects = current.subjects.filter((s) => s.teacherId === teacherId);
+      if (teacherSubjects.length === 0) return { placedCount: 0, unplacedHours: [] };
+
+      const teacherSubjectIds = new Set(teacherSubjects.map((s) => s.id));
+      // Keep other teachers' slots untouched so a teacher never wipes colleagues' schedules
+      const preservedSlots = current.schedule.filter(
+        (sl) => !teacherSubjectIds.has(sl.subjectId)
+      );
+      const removedSlotIds = current.schedule
+        .filter((sl) => teacherSubjectIds.has(sl.subjectId))
+        .map((sl) => sl.id);
+
+      const courseOccupied = new Set(
+        preservedSlots.map((sl) => `${sl.courseId}::${sl.day}::${sl.blockIndex}`)
+      );
+      const teacherBusy = new Set<string>();
+      const placedForTeacher: ScheduleSlot[] = [];
+      const unplacedHours: { courseName: string; subjectName: string; remaining: number }[] = [];
+
+      const orderedDays: DayOfWeek[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+      const sortedSubs = [...teacherSubjects].sort((a, b) => b.weeklyHours - a.weeklyHours);
+
+      for (const sub of sortedSubs) {
+        const course = current.courses.find((c) => c.id === sub.courseId);
+        if (!course) continue;
+        const validBlocks = getCourseTimeBlocks(course.stage).filter((b) => b.kind === 'class');
+        let remaining = Math.max(1, Math.min(20, Math.round(sub.weeklyHours)));
+        const dayCount: Record<DayOfWeek, number> = {
+          Lunes: 0,
+          Martes: 0,
+          Miércoles: 0,
+          Jueves: 0,
+          Viernes: 0,
+        };
+
+        for (let maxPerDay = 1; maxPerDay <= 4 && remaining > 0; maxPerDay++) {
+          const daysByLoad = [...orderedDays].sort((d1, d2) => dayCount[d1] - dayCount[d2]);
+          for (const day of daysByLoad) {
+            if (remaining <= 0) break;
+            if (dayCount[day] >= maxPerDay) continue;
+            for (const block of validBlocks) {
+              if (remaining <= 0) break;
+              if (dayCount[day] >= maxPerDay) break;
+              const cKey = `${course.id}::${day}::${block.index}`;
+              const tKey = `${day}::${block.index}`;
+              if (!courseOccupied.has(cKey) && !teacherBusy.has(tKey)) {
+                courseOccupied.add(cKey);
+                teacherBusy.add(tKey);
+                dayCount[day] += 1;
+                remaining -= 1;
+                placedForTeacher.push({
+                  id: `slot-${normalizeSlotIdPart(course.id)}-${normalizeSlotIdPart(day)}-${block.index}`,
+                  courseId: course.id,
+                  day,
+                  blockIndex: block.index,
+                  subjectId: sub.id,
+                  teacherName: teacher.fullName,
+                  room: cleanStr(course.classroom, 80, 'Aula'),
+                });
+              }
+            }
+          }
+        }
+
+        if (remaining > 0) {
+          unplacedHours.push({
+            courseName: course.shortName || course.name,
+            subjectName: sub.name,
+            remaining,
+          });
+        }
+      }
+
+      const nextSchedule = [...preservedSlots, ...placedForTeacher];
+      commitLocal((prev) => ({
+        ...prev,
+        schedule: nextSchedule,
+      }));
+
+      if (firebaseUser?.emailVerified) {
+        const uid = firebaseUser.uid;
+        ensureSchoolRootDoc(uid, stateRef.current)
+          .then(async () => {
+            const existingSnap = await getDocs(
+              query(
+                collection(db, 'schools', uid, 'scheduleSlots'),
+                where('ownerId', '==', uid),
+                limit(1000)
+              )
+            );
+            const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+            const newIds = new Set(placedForTeacher.map((s) => s.id));
+            const ops: Array<
+              | { kind: 'delete'; ref: ReturnType<typeof doc> }
+              | { kind: 'update'; ref: ReturnType<typeof doc>; data: Record<string, unknown> }
+              | { kind: 'set'; ref: ReturnType<typeof doc>; data: Record<string, unknown> }
+            > = [];
+
+            for (const oldId of removedSlotIds) {
+              if (!newIds.has(oldId) && existingIds.has(oldId)) {
+                ops.push({ kind: 'delete', ref: doc(db, 'schools', uid, 'scheduleSlots', oldId) });
+              }
+            }
+            for (const sl of placedForTeacher) {
+              const ref = doc(db, 'schools', uid, 'scheduleSlots', sl.id);
+              if (existingIds.has(sl.id)) {
+                ops.push({
+                  kind: 'update',
+                  ref,
+                  data: {
+                    day: sl.day,
+                    blockIndex: sl.blockIndex,
+                    subjectId: sl.subjectId,
+                    teacherName: cleanStr(sl.teacherName, 120),
+                    room: cleanStr(sl.room, 80, 'Aula'),
+                    updatedAt: serverTimestamp(),
+                  },
+                });
+              } else {
+                ops.push({
+                  kind: 'set',
+                  ref,
+                  data: {
+                    courseId: sl.courseId,
+                    day: sl.day,
+                    blockIndex: sl.blockIndex,
+                    subjectId: sl.subjectId,
+                    teacherName: cleanStr(sl.teacherName, 120),
+                    room: cleanStr(sl.room, 80, 'Aula'),
+                    ownerId: uid,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  },
+                });
+              }
+            }
+
+            for (let i = 0; i < ops.length; i += 350) {
+              const batch = writeBatch(db);
+              for (const op of ops.slice(i, i + 350)) {
+                if (op.kind === 'delete') batch.delete(op.ref);
+                else if (op.kind === 'update') batch.update(op.ref, op.data);
+                else batch.set(op.ref, op.data);
+              }
+              await batch.commit();
+            }
+          })
+          .catch((err) =>
+            handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/scheduleSlots`)
+          );
+      }
+
+      return { placedCount: placedForTeacher.length, unplacedHours };
     },
     [commitLocal, firebaseUser, ensureSchoolRootDoc]
   );
@@ -3079,7 +3372,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         query(
           collection(db, 'schools', uid, 'scheduleSlots'),
           where('ownerId', '==', uid),
-          limit(300)
+          limit(1000)
         )
       )
         .then(async (snap) => {
@@ -3131,6 +3424,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addStudent,
         updateStudent,
         regenerateCourseSchedule,
+        regenerateAllSchedules,
+        regenerateTeacherSchedule,
         updateScheduleSlot,
         createActivity,
         toggleActivityPublished,

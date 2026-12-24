@@ -485,7 +485,12 @@ const PlatformWorkspace: React.FC = () => {
               {section === 'cursos' && (
                 <CoursesAndStudents onOpenMobileForStudent={openMobileForStudent} />
               )}
-              {section === 'horarios' && <ScheduleGenerator />}
+              {section === 'horarios' && (
+                <ScheduleGenerator
+                  currentTeacher={currentTeacher}
+                  activeRole={activeRole}
+                />
+              )}
               {section === 'actividades' && (
                 <ActivitiesManager
                   key={`act-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}

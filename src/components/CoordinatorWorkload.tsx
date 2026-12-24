@@ -159,7 +159,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     updateTeacher,
     bulkUpsertTeachers,
     addSubject,
-    regenerateCourseSchedule,
+    regenerateAllSchedules,
   } = useSchool();
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -196,6 +196,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [aCourseId, setACourseId] = useState(state.courses[0]?.id ?? '');
   const [aTeacherId, setATeacherId] = useState(state.teachers[0]?.id ?? '');
   const [aSubName, setASubName] = useState(STANDARD_SUBJECTS[0]);
+  const [aCustomSubName, setACustomSubName] = useState('');
   const [aHours, setAHours] = useState('2');
 
   // Selected-teacher quick assign state (reassign existing subject OR create new subject)
@@ -203,6 +204,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [quickMode, setQuickMode] = useState<'existing' | 'new'>('new');
   const [quickExistingSubId, setQuickExistingSubId] = useState('');
   const [quickNewSubName, setQuickNewSubName] = useState(STANDARD_SUBJECTS[0]);
+  const [quickCustomSubName, setQuickCustomSubName] = useState('');
   const [quickHours, setQuickHours] = useState('2');
 
   // CSV import state
@@ -216,19 +218,42 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     [state.courses]
   );
 
+  const subjectOptions = useMemo(() => {
+    const seen = new Set<string>(STANDARD_SUBJECTS.map((s) => s.trim().toLowerCase()));
+    const list = [...STANDARD_SUBJECTS];
+    for (const sub of state.subjects) {
+      const clean = sub.name.trim();
+      const key = clean.toLowerCase();
+      if (clean.length >= 2 && !seen.has(key)) {
+        seen.add(key);
+        list.push(clean);
+      }
+    }
+    return list;
+  }, [state.subjects]);
+
   useEffect(() => {
-    if (!aCourseId && orderedCourses[0]?.id) {
+    if (
+      orderedCourses.length > 0 &&
+      (!aCourseId || !orderedCourses.some((c) => c.id === aCourseId))
+    ) {
       setACourseId(orderedCourses[0].id);
     }
-    if (!quickCourseId && orderedCourses[0]?.id) {
+    if (
+      orderedCourses.length > 0 &&
+      (!quickCourseId || !orderedCourses.some((c) => c.id === quickCourseId))
+    ) {
       setQuickCourseId(orderedCourses[0].id);
     }
   }, [orderedCourses, aCourseId, quickCourseId]);
 
   useEffect(() => {
-    if (teacherFilter !== 'all') {
+    if (teacherFilter !== 'all' && state.teachers.some((t) => t.id === teacherFilter)) {
       setATeacherId(teacherFilter);
-    } else if (!aTeacherId && state.teachers[0]?.id) {
+    } else if (
+      state.teachers.length > 0 &&
+      (!aTeacherId || !state.teachers.some((t) => t.id === aTeacherId))
+    ) {
       setATeacherId(state.teachers[0].id);
     }
   }, [teacherFilter, state.teachers, aTeacherId]);
@@ -343,12 +368,21 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
       }
       setPendingEdits({});
     }
-    for (const c of orderedCourses) {
-      regenerateCourseSchedule(c.id);
+    const { totalPlaced, unplacedHours } = regenerateAllSchedules();
+    if (unplacedHours.length === 0) {
+      showFeedback(
+        `Horarios generados para todos los cursos (${totalPlaced} horas ubicadas sin choques docentes).`
+      );
+    } else {
+      const sample = unplacedHours
+        .slice(0, 3)
+        .map((u) => `${u.courseName} · ${u.subjectName} (${u.remaining}h)`)
+        .join(', ');
+      showFeedback(
+        `Se ubicaron ${totalPlaced} horas. Quedan ${unplacedHours.length} cruces por ajustar manualmente: ${sample}.`,
+        'error'
+      );
     }
-    showFeedback(
-      'Horarios regenerados para todos los cursos (1.º EGB a 3.º BGU) conforme a la carga horaria actualizada.'
-    );
   };
 
   const openCreateTeacherForm = () => {
@@ -447,29 +481,40 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
 
   const handleAddAssignment = (e: React.FormEvent) => {
     e.preventDefault();
-    const teacher = state.teachers.find((t) => t.id === aTeacherId);
-    if (!teacher || !aSubName.trim() || !aCourseId) {
-      showFeedback('Selecciona un curso, docente y escribe el nombre de la asignatura.', 'error');
+    const teacher =
+      state.teachers.find((t) => t.id === aTeacherId) ?? state.teachers[0];
+    const course =
+      orderedCourses.find((c) => c.id === aCourseId) ?? orderedCourses[0];
+    const rawSubName =
+      aSubName === '__custom__' ? aCustomSubName.trim() : aSubName.trim();
+    if (!teacher || !course || rawSubName.length < 2) {
+      showFeedback(
+        'Selecciona un curso, docente y una asignatura válida (mínimo 2 letras).',
+        'error'
+      );
       return;
     }
 
-    const hours = Math.max(1, Math.min(20, Number(aHours) || 2));
+    const hours = Math.max(1, Math.min(20, parseInt(aHours, 10) || 2));
     addSubject({
-      courseId: aCourseId,
-      name: aSubName.trim(),
-      shortCode: aSubName.trim().slice(0, 4).toUpperCase(),
+      courseId: course.id,
+      name: rawSubName,
+      shortCode: rawSubName.slice(0, 4).toUpperCase(),
       teacherId: teacher.id,
       teacherName: teacher.fullName,
       weeklyHours: hours,
       accentColor: '#1d4ed8',
-      illustrationType: inferIllustration(aSubName),
+      illustrationType: inferIllustration(rawSubName),
     });
 
-    setASubName('');
+    setASubName(STANDARD_SUBJECTS[0]);
+    setACustomSubName('');
     setShowAddAssignment(false);
     setCourseFilter('all');
     setTeacherFilter(teacher.id);
-    showFeedback(`Asignatura "${aSubName.trim()}" (${hours} h/sem) guardada para ${teacher.fullName}.`);
+    showFeedback(
+      `Asignatura "${rawSubName}" (${hours} h/sem) guardada para ${teacher.fullName} en ${course.shortName}.`
+    );
   };
 
   const handleQuickAssignToSelectedTeacher = (e: React.FormEvent) => {
@@ -492,24 +537,33 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
       return;
     }
 
-    if (quickNewSubName.trim().length < 2 || !quickCourseId) {
-      showFeedback('Ingresa el nombre de la asignatura (mínimo 2 letras) y selecciona el curso.', 'error');
+    const course =
+      orderedCourses.find((c) => c.id === quickCourseId) ?? orderedCourses[0];
+    const subTitle =
+      quickNewSubName === '__custom__'
+        ? quickCustomSubName.trim()
+        : quickNewSubName.trim();
+    if (subTitle.length < 2 || !course) {
+      showFeedback(
+        'Selecciona un curso y una asignatura válida (mínimo 2 letras).',
+        'error'
+      );
       return;
     }
 
-    const subTitle = quickNewSubName.trim();
     saveTeacherWorkload(selectedTeacher.id, [], {
-      courseId: quickCourseId,
+      courseId: course.id,
       name: subTitle,
       shortCode: subTitle.slice(0, 4).toUpperCase(),
       weeklyHours: parsedHours,
       accentColor: '#1d4ed8',
       illustrationType: inferIllustration(subTitle),
     });
-    setQuickNewSubName('');
+    setQuickNewSubName(STANDARD_SUBJECTS[0]);
+    setQuickCustomSubName('');
     setCourseFilter('all');
     showFeedback(
-      `Materia "${subTitle}" (${parsedHours} h/sem) agregada y guardada en la carga horaria de ${selectedTeacher.fullName}.`
+      `Materia "${subTitle}" (${parsedHours} h/sem) agregada y guardada en ${course.shortName} para ${selectedTeacher.fullName}.`
     );
   };
 
@@ -1036,12 +1090,22 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
               onChange={(e) => setASubName(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
             >
-              {STANDARD_SUBJECTS.map((subj) => (
+              {subjectOptions.map((subj) => (
                 <option key={subj} value={subj}>
                   {subj}
                 </option>
               ))}
+              <option value="__custom__">Otra asignatura (escribir)</option>
             </select>
+            {aSubName === '__custom__' && (
+              <input
+                type="text"
+                value={aCustomSubName}
+                onChange={(e) => setACustomSubName(e.target.value)}
+                placeholder="Nombre de la asignatura"
+                className="w-full mt-2 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              />
+            )}
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1282,12 +1346,22 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                     onChange={(e) => setQuickNewSubName(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                   >
-                    {STANDARD_SUBJECTS.map((subj) => (
+                    {subjectOptions.map((subj) => (
                       <option key={subj} value={subj}>
                         {subj}
                       </option>
                     ))}
+                    <option value="__custom__">Otra asignatura (escribir)</option>
                   </select>
+                  {quickNewSubName === '__custom__' && (
+                    <input
+                      type="text"
+                      value={quickCustomSubName}
+                      onChange={(e) => setQuickCustomSubName(e.target.value)}
+                      placeholder="Escribe la nueva asignatura"
+                      className="w-full mt-2 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    />
+                  )}
                 </div>
               ) : (
                 <div>
