@@ -135,7 +135,7 @@ service cloud.firestore {
     function isValidSchool(data) {
       return data.keys().hasAll([
           'institutionName', 'academicYear', 'activePeriodId',
-          'evaluationModel', 'mieeConfig', 'periods', 'ownerId', 'createdAt', 'updatedAt'
+          'evaluationModel', 'periods', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'institutionName', 'academicYear', 'activePeriodId',
@@ -470,7 +470,9 @@ service cloud.firestore {
 
     // Root School Document
     match /schools/{schoolId} {
-      allow get: if isVerified() && isValidId(schoolId) && isOwnerOrAdmin(existing());
+      allow get: if isVerified() && isValidId(schoolId) && (
+        schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+      );
       allow list: if isVerified() && isOwnerOrAdmin(existing());
       allow create: if isVerified() && isValidId(schoolId) &&
         isValidSchool(incoming()) &&
@@ -486,7 +488,9 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(schoolId) && isOwnerOrAdmin(existing());
 
       match /teachers/{teacherId} {
-        allow get: if isVerified() && isValidId(teacherId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(teacherId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(teacherId) &&
           isValidTeacher(incoming()) &&
@@ -504,7 +508,9 @@ service cloud.firestore {
       }
 
       match /courses/{courseId} {
-        allow get: if isVerified() && isValidId(courseId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(courseId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(courseId) &&
           isValidCourse(incoming()) &&
@@ -522,7 +528,9 @@ service cloud.firestore {
       }
 
       match /subjects/{subjectId} {
-        allow get: if isVerified() && isValidId(subjectId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(subjectId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(subjectId) &&
           isValidSubject(incoming()) &&
@@ -540,7 +548,9 @@ service cloud.firestore {
       }
 
       match /students/{studentId} {
-        allow get: if isVerified() && isValidId(studentId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(studentId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(studentId) &&
           isValidStudent(incoming()) &&
@@ -558,7 +568,9 @@ service cloud.firestore {
       }
 
       match /scheduleSlots/{slotId} {
-        allow get: if isVerified() && isValidId(slotId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(slotId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(slotId) &&
           isValidScheduleSlot(incoming()) &&
@@ -576,7 +588,9 @@ service cloud.firestore {
       }
 
       match /activities/{activityId} {
-        allow get: if isVerified() && isValidId(activityId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(activityId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(activityId) &&
           isValidActivity(incoming()) &&
@@ -594,7 +608,9 @@ service cloud.firestore {
       }
 
       match /grades/{gradeId} {
-        allow get: if isVerified() && isValidId(gradeId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(gradeId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(gradeId) &&
           isValidGrade(incoming()) &&
@@ -612,7 +628,9 @@ service cloud.firestore {
       }
 
       match /attendance/{recordId} {
-        allow get: if isVerified() && isValidId(recordId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(recordId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(recordId) &&
           isValidAttendance(incoming()) &&
@@ -630,7 +648,9 @@ service cloud.firestore {
       }
 
       match /realtimeEvents/{eventId} {
-        allow get: if isVerified() && isValidId(eventId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(eventId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(eventId) &&
           isValidRealtimeEvent(incoming()) &&
@@ -642,7 +662,9 @@ service cloud.firestore {
       }
 
       match /earlyAlerts/{alertId} {
-        allow get: if isVerified() && isValidId(alertId) && isOwnerOrAdmin(existing());
+        allow get: if isVerified() && isValidId(alertId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(alertId) &&
           isValidEarlyAlert(incoming()) &&

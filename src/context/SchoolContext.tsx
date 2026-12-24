@@ -654,32 +654,68 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const initPromise = (async () => {
         const rootPath = `schools/${uid}`;
+        let snapExists = false;
         try {
           const snap = await getDoc(doc(db, 'schools', uid));
-          if (!snap.exists()) {
+          snapExists = snap.exists();
+        } catch (err) {
+          delete rootDocInitPromisesRef.current[uid];
+          handleFirestoreError(err, OperationType.GET, rootPath);
+        }
+
+        if (!snapExists) {
+          try {
             const safeWeights = {
-              tarea: snapshotState.evaluationModel.weights.tarea ?? 25,
-              leccion: snapshotState.evaluationModel.weights.leccion ?? 25,
-              taller: snapshotState.evaluationModel.weights.taller ?? 10,
-              proyecto: snapshotState.evaluationModel.weights.proyecto ?? 10,
-              interdisciplinar: snapshotState.evaluationModel.weights.interdisciplinar ?? 10,
-              examen: snapshotState.evaluationModel.weights.examen ?? 20,
+              tarea: Number(snapshotState.evaluationModel.weights?.tarea ?? 25) || 0,
+              leccion: Number(snapshotState.evaluationModel.weights?.leccion ?? 25) || 0,
+              taller: Number(snapshotState.evaluationModel.weights?.taller ?? 10) || 0,
+              proyecto: Number(snapshotState.evaluationModel.weights?.proyecto ?? 10) || 0,
+              interdisciplinar:
+                Number(snapshotState.evaluationModel.weights?.interdisciplinar ?? 10) || 0,
+              examen: Number(snapshotState.evaluationModel.weights?.examen ?? 20) || 0,
             };
+            const safePeriods =
+              Array.isArray(snapshotState.periods) && snapshotState.periods.length > 0
+                ? snapshotState.periods.slice(0, 6)
+                : INITIAL_SCHOOL_STATE.periods.slice(0, 6);
+            const safePeriodId =
+              normalizeSlotIdPart(snapshotState.activePeriodId || '') ||
+              normalizeSlotIdPart(safePeriods[0].id) ||
+              'per-t1';
             await setDoc(doc(db, 'schools', uid), {
-              institutionName: cleanStr(snapshotState.institutionName, 160),
-              academicYear: cleanStr(snapshotState.academicYear, 32),
-              activePeriodId: cleanStr(snapshotState.activePeriodId, 64),
+              institutionName: cleanMinStr(
+                snapshotState.institutionName,
+                160,
+                DEFAULT_SCHOOL_NAME
+              ),
+              academicYear: cleanMinStr(snapshotState.academicYear, 32, '2026 - 2027'),
+              activePeriodId: safePeriodId,
               evaluationModel: {
-                presetId: snapshotState.evaluationModel.presetId,
-                lawReferenceName: cleanStr(snapshotState.evaluationModel.lawReferenceName, 160),
-                regimeLabel: cleanStr(snapshotState.evaluationModel.regimeLabel, 160),
-                scaleMax: snapshotState.evaluationModel.scaleMax ?? 10,
-                passingScore: snapshotState.evaluationModel.passingScore ?? 7,
+                presetId: cleanStr(
+                  snapshotState.evaluationModel.presetId,
+                  40,
+                  'loei_trimestral_70_30'
+                ),
+                lawReferenceName: cleanStr(
+                  snapshotState.evaluationModel.lawReferenceName,
+                  160,
+                  LAW_PRESETS.loei_trimestral_70_30.lawReferenceName
+                ),
+                regimeLabel: cleanStr(
+                  snapshotState.evaluationModel.regimeLabel,
+                  160,
+                  LAW_PRESETS.loei_trimestral_70_30.regimeLabel
+                ),
+                scaleMax: Number(snapshotState.evaluationModel.scaleMax) || 10,
+                passingScore: Number(snapshotState.evaluationModel.passingScore) || 7,
                 mieeReinforcementMode:
-                  snapshotState.evaluationModel.mieeReinforcementMode ?? 'insumo_adicional',
+                  snapshotState.evaluationModel.mieeReinforcementMode ===
+                  'promedio_insumo_tope_7'
+                    ? 'promedio_insumo_tope_7'
+                    : 'insumo_adicional',
                 weights: safeWeights,
               },
-              periods: snapshotState.periods.slice(0, 6),
+              periods: safePeriods,
               mieeConfig: serializeMieeConfig(
                 snapshotState.mieeConfig ?? DEFAULT_ANDES_MIEE_CONFIG
               ),
@@ -688,10 +724,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               updatedAt: serverTimestamp(),
             });
             setCloudHasData(true);
+          } catch (err) {
+            handleFirestoreError(err, OperationType.CREATE, rootPath);
+          } finally {
+            delete rootDocInitPromisesRef.current[uid];
           }
-        } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, rootPath);
-        } finally {
+        } else {
           delete rootDocInitPromisesRef.current[uid];
         }
       })();
