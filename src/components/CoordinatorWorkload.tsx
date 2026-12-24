@@ -1,19 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   BookPlus,
+  Calendar,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  GraduationCap,
+  LayoutDashboard,
   Minus,
   Pencil,
+  PlayCircle,
   Plus,
   RefreshCw,
   Save,
   Scale,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   Upload,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
@@ -30,7 +39,9 @@ import {
   generateTeachersCsvTemplate,
   parseTeachersCsv,
 } from '../utils/teacherCsv';
+import { Avatar } from './Avatar';
 import { MieeConfigPanel } from './MieeConfigPanel';
+import { MinEducNormativaModal } from './MinEducNormativaModal';
 
 const STANDARD_SUBJECTS = [
   'Acompañamiento Integral en el Aula',
@@ -168,10 +179,15 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     bulkUpsertTeachers,
     addSubject,
     clearSchedule,
+    cloudConnected,
+    cloudSyncing,
+    refreshTeachersFromCloud,
   } = useSchool();
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [teacherFilter, setTeacherFilter] = useState<string>('all');
+  const [teacherSearch, setTeacherSearch] = useState<string>('');
+  const [reloadingCloud, setReloadingCloud] = useState<boolean>(false);
 
   // Panels visibility
   const [showTeacherForm, setShowTeacherForm] = useState(false);
@@ -180,6 +196,8 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [showMieePanel, setShowMieePanel] = useState(false);
   const showMieeAccess = canViewMieeConfig(activeRole);
   const [showCsvPanel, setShowCsvPanel] = useState(false);
+  const [confirmClearSchedules, setConfirmClearSchedules] = useState(false);
+  const [showNormativaModal, setShowNormativaModal] = useState(false);
 
   // Feedback message
   const [statusMessage, setStatusMessage] = useState<{
@@ -225,6 +243,25 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     () => [...state.courses].sort((a, b) => a.order - b.order),
     [state.courses]
   );
+
+  const sortedTeachers = useMemo(
+    () =>
+      [...state.teachers].sort((a, b) =>
+        a.fullName.localeCompare(b.fullName, 'es', { sensitivity: 'base' })
+      ),
+    [state.teachers]
+  );
+
+  const visibleSummaryTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return sortedTeachers;
+    return sortedTeachers.filter(
+      (t) =>
+        t.fullName.toLowerCase().includes(q) ||
+        (t.cedula ?? '').toLowerCase().includes(q) ||
+        (t.specialty ?? '').toLowerCase().includes(q)
+    );
+  }, [sortedTeachers, teacherSearch]);
 
   const subjectOptions = useMemo(() => {
     const seen = new Set<string>(STANDARD_SUBJECTS.map((s) => s.trim().toLowerCase()));
@@ -382,14 +419,43 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     ? state.courses.find((c) => c.id === activeTeacher.tutorCourseId)
     : undefined;
 
-  const handleClearAllSchedules = () => {
-    if (
-      window.confirm(
-        '¿Estás seguro de vaciar todos los horarios de la institución? Quedarán en blanco para iniciar el llenado manual.'
-      )
-    ) {
-      clearSchedule();
-      showFeedback('Se han vaciado todos los horarios de la institución correctamente.');
+  const handleRequestClearAllSchedules = () => {
+    setConfirmClearSchedules(true);
+  };
+
+  const handleConfirmClearAllSchedules = () => {
+    clearSchedule();
+    setConfirmClearSchedules(false);
+    showFeedback(
+      'Se han vaciado todos los horarios de la institución (en blanco para llenado manual).'
+    );
+  };
+
+  const handleReloadTeachersFromCloud = async () => {
+    setReloadingCloud(true);
+    try {
+      const result = await refreshTeachersFromCloud();
+      if (result.totalCount > 2) {
+        const extraNote =
+          result.pushedCount > 0
+            ? ` y se respaldaron ${result.pushedCount} registro(s) local(es)`
+            : '';
+        showFeedback(
+          `Docentes sincronizados: ${result.totalCount} en total (${result.cloudCount} desde la nube${extraNote}).`
+        );
+      } else {
+        showFeedback(
+          `Conectado a la nube. Actualmente hay ${result.totalCount} docente(s) registrado(s). Puedes importar tu archivo CSV para cargar a todo el personal.`,
+          'success'
+        );
+      }
+    } catch {
+      showFeedback(
+        'No se pudo conectar a la nube en este momento. Verifica tu sesión de Google o importa el archivo CSV de docentes.',
+        'error'
+      );
+    } finally {
+      setReloadingCloud(false);
     }
   };
 
@@ -633,89 +699,274 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            Coordinación Académica y Secretaría · Gestión de Distributivo Institucional
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 mt-1">
-            Asignación de Carga Horaria y Personal
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Registra docentes, tutores, rector, inspectores, DECE o secretaría de forma individual o
-            mediante CSV, y asigna su carga horaria por curso.
-          </p>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Left Sidebar (matching TeacherCoursesView design, adapted to management role) */}
+      <aside className="lg:col-span-3 space-y-5">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <Avatar
+              name={activeTeacher?.fullName ?? actorName}
+              src={activeTeacher?.avatarUrl}
+              size="lg"
+            />
+            <div className="space-y-1">
+              <h2 className="text-base font-display font-bold text-slate-900">
+                {activeTeacher?.fullName ?? actorName}
+              </h2>
+              <p className="text-xs text-slate-500 font-medium">
+                {activeTeacher?.title ?? USER_ROLE_LABELS[activeRole]}
+              </p>
+              {activeTeacher?.cedula && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 text-[11px] font-medium tabular-nums mt-1">
+                  <span>Cédula: {activeTeacher.cedula}</span>
+                </div>
+              )}
+              <div className="flex flex-wrap justify-center gap-1 pt-1.5">
+                {(activeTeacher?.roles ?? [activeRole]).map((r) => (
+                  <span
+                    key={r}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded-md border ${
+                      r === activeRole
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {USER_ROLE_LABELS[r]}
+                  </span>
+                ))}
+              </div>
+              {tutorCourse && (
+                <p className="text-[11px] font-medium text-indigo-700 pt-1">
+                  Tutor de: {tutorCourse.name}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-3 border-t border-slate-100 text-xs">
+            <div className="space-y-1">
+              <span className="text-slate-500 font-medium block">Año Lectivo</span>
+              <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-800 font-medium">
+                {state.academicYear || '2026 - 2027'}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <span className="text-slate-500 font-medium block">Institución</span>
+              <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-800 font-medium truncate">
+                {state.institutionName || 'Unidad Educativa Andes College'}
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {/* Management Navigation Sidebar */}
+        <nav className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-sm space-y-1">
           <button
             type="button"
-            onClick={() => (showTeacherForm ? setShowTeacherForm(false) : openCreateTeacherForm())}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={() => onNavigateSection?.('coordinacion')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-blue-700 shadow-sm transition-colors"
           >
-            <UserPlus className="w-4 h-4" />
-            <span>Nuevo Docente / Rol</span>
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+            <span>Carga Horaria</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              setShowCsvPanel((v) => !v);
-              setShowTeacherForm(false);
-            }}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={() => onNavigateSection?.('cursos')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Importar CSV</span>
+            <Users className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>Cursos y Alumnos</span>
           </button>
           <button
             type="button"
-            onClick={() => setShowAddAssignment((v) => !v)}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={() => onNavigateSection?.('horarios')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
           >
-            <BookPlus className="w-4 h-4" />
-            <span>Asignar Materia</span>
+            <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>Horarios de Clases</span>
           </button>
           <button
             type="button"
-            onClick={handleSaveWorkload}
-            className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
-              pendingCount > 0
-                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
-            }`}
+            onClick={() => onNavigateSection?.('notas')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
           >
-            <Save className="w-4 h-4" />
-            <span>
-              {pendingCount > 0
-                ? `Guardar Carga Horaria (${pendingCount})`
-                : 'Guardar Carga Horaria'}
+            <GraduationCap className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>Libro de Notas (70%/30%)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('alertas')}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-medium text-red-700 bg-red-50/70 hover:bg-red-100/80 transition-colors whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-3">
+              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+              <span>Alertas Tempranas (RAT)</span>
+            </span>
+            {(state.earlyAlerts?.length ?? 0) > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold tabular-nums bg-white border border-red-200 rounded-md text-red-700">
+                {state.earlyAlerts.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('tutoriales')}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-blue-700 bg-blue-50/80 hover:bg-blue-100 transition-colors whitespace-nowrap"
+          >
+            <span className="inline-flex items-center gap-3">
+              <PlayCircle className="w-4 h-4 text-blue-700 shrink-0" />
+              <span>Tutoriales</span>
+            </span>
+            <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-white border border-blue-200 rounded-md text-blue-700">
+              VIDEO RAT
             </span>
           </button>
-          {showMieeAccess && (
-            <button
-              type="button"
-              onClick={() => setShowMieePanel((v) => !v)}
-              className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
-                showMieePanel
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <Scale className="w-4 h-4" />
-              <span>Configuración MIEE</span>
-            </button>
-          )}
           <button
             type="button"
-            onClick={handleClearAllSchedules}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={() => onNavigateSection?.('resumen')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
           >
-            <Trash2 className="w-4 h-4" />
-            <span>Vaciar Horarios</span>
+            <LayoutDashboard className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>Resumen Institucional</span>
           </button>
-        </div>
-      </div>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenNormativaModal ? onOpenNormativaModal() : setShowNormativaModal(true)
+            }
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 transition-colors mt-2"
+          >
+            <Scale className="w-4 h-4 text-purple-600 shrink-0" />
+            <span>Normativa 2026 & Guías</span>
+          </button>
+          {activeTeacher?.roles.includes('docente') && onSwitchRole && (
+            <button
+              type="button"
+              onClick={() => onSwitchRole('docente')}
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors mt-1"
+            >
+              <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span className="truncate">
+                Vista Docente ({totalWeeklyHours}h)
+              </span>
+            </button>
+          )}
+        </nav>
+      </aside>
+
+      {/* Main Content Column */}
+      <div className="lg:col-span-9 space-y-6 min-w-0">
+        {/* Clean Full-Width Header Card */}
+        <section className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-slate-500">
+              {USER_ROLE_LABELS[activeRole]} · Gestión de Distributivo Institucional
+            </p>
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+              Asignación de Carga Horaria y Personal
+            </h1>
+            <p className="text-sm text-slate-600">
+              Registra docentes, tutores, rector, inspectores, DECE o secretaría de forma
+              individual o mediante CSV, y asigna varias materias por curso a cada docente.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => (showTeacherForm ? setShowTeacherForm(false) : openCreateTeacherForm())}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Nuevo Docente / Rol</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowCsvPanel((v) => !v);
+                setShowTeacherForm(false);
+              }}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Importar CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddAssignment((v) => !v)}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <BookPlus className="w-3.5 h-3.5" />
+              <span>Asignar Materia</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveWorkload}
+              className={`px-3 py-2 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                pendingCount > 0
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-slate-900 text-white hover:bg-slate-800'
+              }`}
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>
+                {pendingCount > 0
+                  ? `Guardar Carga Horaria (${pendingCount})`
+                  : 'Guardar Carga Horaria'}
+              </span>
+            </button>
+            {showMieeAccess && (
+              <button
+                type="button"
+                onClick={() => setShowMieePanel((v) => !v)}
+                className={`px-3 py-2 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  showMieePanel
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>Configuración MIEE</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleRequestClearAllSchedules}
+              className="px-3 py-2 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Vaciar Horarios</span>
+            </button>
+          </div>
+
+          {confirmClearSchedules && (
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-medium text-red-900">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>
+                  ¿Confirmas vaciar todos los horarios de la institución? Quedarán en blanco
+                  para llenado manual celda por celda.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleConfirmClearAllSchedules}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg whitespace-nowrap"
+                >
+                  Confirmar vaciado
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearSchedules(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
 
       {showMieeAccess && showMieePanel && (
         <MieeConfigPanel activeRole={activeRole} actorName={actorName} />
@@ -1124,7 +1375,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
               onChange={(e) => setATeacherId(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
             >
-              {state.teachers.map((t) => (
+              {sortedTeachers.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.fullName}
                 </option>
@@ -1167,23 +1418,101 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
 
       {/* Teacher Summary Cards */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Resumen de Carga Horaria por Docente y Autoridad ({state.teachers.length})
-          </h2>
-          {teacherFilter !== 'all' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Resumen de Carga Horaria por Docente y Autoridad ({state.teachers.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Mostrando {visibleSummaryTeachers.length} de {state.teachers.length} perfiles
+              registrados (selecciona un docente para asignar cursos y materias).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setTeacherFilter('all')}
-              className="text-xs font-medium text-blue-700 hover:text-blue-800"
+              disabled={reloadingCloud || cloudSyncing}
+              onClick={handleReloadTeachersFromCloud}
+              className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              Ver todos los docentes
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${reloadingCloud || cloudSyncing ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {cloudConnected ? 'Recargar / Respaldar Docentes' : 'Cargar Docentes de la Nube'}
+              </span>
             </button>
-          )}
+            {teacherFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setTeacherFilter('all')}
+                className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap"
+              >
+                Ver todos los docentes
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-          {state.teachers.map((tch) => {
+        {!cloudConnected && state.teachers.length <= 2 && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-amber-900">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                En este navegador solo aparecen los <strong>{state.teachers.length} perfiles base</strong>{' '}
+                locales porque la sincronización con la nube no está activa. Pulsa{' '}
+                <strong>Cargar Docentes de la Nube</strong> o importa tu archivo CSV para mostrar a
+                todos los docentes.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={reloadingCloud || cloudSyncing}
+                onClick={handleReloadTeachersFromCloud}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+              >
+                Cargar desde la Nube
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCsvPanel(true);
+                  setShowTeacherForm(false);
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg whitespace-nowrap"
+              >
+                Importar CSV
+              </button>
+            </div>
+          </div>
+        )}
+
+        {state.teachers.length > 4 && (
+          <div className="relative max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={teacherSearch}
+              onChange={(e) => setTeacherSearch(e.target.value)}
+              placeholder="Buscar docente por nombre o cédula..."
+              className="w-full pl-8 pr-8 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            {teacherSearch && (
+              <button
+                type="button"
+                onClick={() => setTeacherSearch('')}
+                aria-label="Limpiar búsqueda de docente"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          {visibleSummaryTeachers.map((tch) => {
             const subs = state.subjects.filter((s) => {
               const effTeacherId = pendingEdits[s.id]?.teacherId ?? s.teacherId;
               return effTeacherId === tch.id;
@@ -1474,8 +1803,8 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
               onChange={(e) => setTeacherFilter(e.target.value)}
               className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg"
             >
-              <option value="all">Todos los docentes</option>
-              {state.teachers.map((t) => (
+              <option value="all">Todos los docentes ({state.teachers.length})</option>
+              {sortedTeachers.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.fullName}
                 </option>
@@ -1555,7 +1884,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                           }
                           className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                         >
-                          {state.teachers.map((t) => (
+                          {sortedTeachers.map((t) => (
                             <option key={t.id} value={t.id}>
                               {t.fullName} ({t.cedula})
                             </option>
@@ -1618,6 +1947,12 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
           </table>
         </div>
       </section>
+      </div>
+
+      <MinEducNormativaModal
+        isOpen={showNormativaModal}
+        onClose={() => setShowNormativaModal(false)}
+      />
     </div>
   );
 };

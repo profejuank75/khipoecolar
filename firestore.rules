@@ -135,7 +135,7 @@ service cloud.firestore {
     function isValidSchool(data) {
       return data.keys().hasAll([
           'institutionName', 'academicYear', 'activePeriodId',
-          'evaluationModel', 'periods', 'ownerId', 'createdAt', 'updatedAt'
+          'evaluationModel', 'mieeConfig', 'periods', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'institutionName', 'academicYear', 'activePeriodId',

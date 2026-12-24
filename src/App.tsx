@@ -81,7 +81,6 @@ const PlatformWorkspace: React.FC = () => {
     cloudHasData,
     cloudSyncing,
     signInGoogle,
-    signOutGoogle,
     syncInitialDataToFirestore,
     setActivePeriod,
     resetDemoData,
@@ -98,6 +97,7 @@ const PlatformWorkspace: React.FC = () => {
       ? 'coordinacion'
       : 'mis_cursos';
   });
+  const [confirmResetDemo, setConfirmResetDemo] = useState(false);
   const [focusedCourseId, setFocusedCourseId] = useState<string | undefined>(
     undefined
   );
@@ -143,9 +143,6 @@ const PlatformWorkspace: React.FC = () => {
   const handleLogout = async () => {
     saveSession(null);
     setWorkspaceMode('portal');
-    if (cloudConnected) {
-      await signOutGoogle();
-    }
   };
 
   const openMobileForStudent = (studentId?: string) => {
@@ -419,7 +416,7 @@ const PlatformWorkspace: React.FC = () => {
 
               <button
                 type="button"
-                onClick={resetDemoData}
+                onClick={() => setConfirmResetDemo((v) => !v)}
                 title="Restablecer datos locales de demostración"
                 className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors"
               >
@@ -437,6 +434,36 @@ const PlatformWorkspace: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {confirmResetDemo && (
+            <div className="border-t border-red-200 bg-red-50">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-medium text-red-900">
+                  ¿Seguro que deseas restablecer los datos locales de demostración? Esto reemplazará
+                  los docentes y materias cargados localmente.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDemoData();
+                      setConfirmResetDemo(false);
+                    }}
+                    className="px-3 py-1 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg whitespace-nowrap"
+                  >
+                    Confirmar restablecimiento
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetDemo(false)}
+                    className="px-3 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -475,6 +502,7 @@ const PlatformWorkspace: React.FC = () => {
                   actorName={currentTeacher.fullName}
                   currentTeacher={currentTeacher}
                   onNavigateSection={(sec) => setSection(sec as PortalSection)}
+                  onSwitchRole={handleSwitchRole}
                 />
               )}
               {section === 'resumen' && (
