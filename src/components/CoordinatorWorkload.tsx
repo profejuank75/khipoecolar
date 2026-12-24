@@ -144,11 +144,19 @@ function inferIllustration(name: string): SubjectIllustrationType {
 interface CoordinatorWorkloadProps {
   activeRole?: UserRole;
   actorName?: string;
+  currentTeacher?: TeacherProfile;
+  onNavigateSection?: (section: string) => void;
+  onSwitchRole?: (role: UserRole) => void;
+  onOpenNormativaModal?: () => void;
 }
 
 export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   activeRole = 'coordinador',
   actorName = 'Coordinación Académica',
+  currentTeacher,
+  onNavigateSection,
+  onSwitchRole,
+  onOpenNormativaModal,
 }) => {
   const {
     state,
@@ -159,7 +167,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     updateTeacher,
     bulkUpsertTeachers,
     addSubject,
-    regenerateAllSchedules,
+    clearSchedule,
   } = useSchool();
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -361,27 +369,27 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     showFeedback('Toda la carga horaria ya se encuentra guardada y sincronizada.');
   };
 
-  const handleRegenerateAll = () => {
-    if (pendingCount > 0) {
-      for (const [subId, draft] of Object.entries(pendingEdits)) {
-        assignSubjectTeacher(subId, draft.teacherId, draft.weeklyHours);
-      }
-      setPendingEdits({});
-    }
-    const { totalPlaced, unplacedHours } = regenerateAllSchedules();
-    if (unplacedHours.length === 0) {
-      showFeedback(
-        `Horarios generados para todos los cursos (${totalPlaced} horas ubicadas sin choques docentes).`
-      );
-    } else {
-      const sample = unplacedHours
-        .slice(0, 3)
-        .map((u) => `${u.courseName} · ${u.subjectName} (${u.remaining}h)`)
-        .join(', ');
-      showFeedback(
-        `Se ubicaron ${totalPlaced} horas. Quedan ${unplacedHours.length} cruces por ajustar manualmente: ${sample}.`,
-        'error'
-      );
+  const activeTeacher =
+    currentTeacher ??
+    state.teachers.find((t) => t.roles.includes(activeRole)) ??
+    state.teachers[0];
+
+  const totalWeeklyHours = state.subjects
+    .filter((s) => s.teacherId === activeTeacher?.id)
+    .reduce((acc, s) => acc + s.weeklyHours, 0);
+
+  const tutorCourse = activeTeacher?.tutorCourseId
+    ? state.courses.find((c) => c.id === activeTeacher.tutorCourseId)
+    : undefined;
+
+  const handleClearAllSchedules = () => {
+    if (
+      window.confirm(
+        '¿Estás seguro de vaciar todos los horarios de la institución? Quedarán en blanco para iniciar el llenado manual.'
+      )
+    ) {
+      clearSchedule();
+      showFeedback('Se han vaciado todos los horarios de la institución correctamente.');
     }
   };
 
@@ -700,11 +708,11 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
           )}
           <button
             type="button"
-            onClick={handleRegenerateAll}
-            className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            onClick={handleClearAllSchedules}
+            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="w-4 h-4" />
-            <span>Sincronizar Horarios</span>
+            <Trash2 className="w-4 h-4" />
+            <span>Vaciar Horarios</span>
           </button>
         </div>
       </div>

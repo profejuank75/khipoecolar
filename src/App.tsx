@@ -473,6 +473,8 @@ const PlatformWorkspace: React.FC = () => {
                 <CoordinatorWorkload
                   activeRole={activeRole}
                   actorName={currentTeacher.fullName}
+                  currentTeacher={currentTeacher}
+                  onNavigateSection={(sec) => setSection(sec as PortalSection)}
                 />
               )}
               {section === 'resumen' && (
