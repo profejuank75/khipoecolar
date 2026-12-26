@@ -1,13 +1,15 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Download,
   FileText,
   Gauge,
+  Lock,
   Plus,
   Repeat,
   Settings,
@@ -28,9 +30,17 @@ import {
 import {
   LessonRecord,
   canManageLeccionarioConfig,
+  checkLessonRegistrationRestriction,
+  formatCutoffLabel,
   getDayOfWeekFromISO,
+  getLocalTodayISO,
   getWeekRangeLabel,
 } from '../../types/leccionario';
+import {
+  InstitutionalEvent,
+  loadInstitutionalEvents,
+  subscribeInstitutionalEvents,
+} from '../../data/institutionalSchedule';
 import { DAYS_OF_WEEK, SCHOOL_TIME_BLOCKS } from '../../utils/evaluation';
 import { Avatar } from '../Avatar';
 import { LessonFormPanel } from './LessonFormPanel';
@@ -84,8 +94,45 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
   const canConfig = canManageLeccionarioConfig(activeRole);
 
   const [tab, setTab] = useState<LeccionarioTab>('registrar');
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(() => getLocalTodayISO());
+  const [now, setNow] = useState(() => new Date());
+  const [institutionalEvents, setInstitutionalEvents] = useState<InstitutionalEvent[]>(() =>
+    loadInstitutionalEvents()
+  );
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(currentTeacher.id);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    return subscribeInstitutionalEvents((updated) => {
+      setInstitutionalEvents(updated);
+    });
+  }, []);
+
+  const institutionalHolidayMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ev of institutionalEvents) {
+      if (ev.category === 'Feriados' && !map.has(ev.date)) {
+        map.set(ev.date, ev.title);
+      }
+    }
+    return map;
+  }, [institutionalEvents]);
+
+  const todayISO = getLocalTodayISO(now);
+  const todayRestriction = useMemo(
+    () =>
+      checkLessonRegistrationRestriction(
+        todayISO,
+        lecState.config,
+        institutionalHolidayMap.get(todayISO),
+        now
+      ),
+    [todayISO, lecState.config, institutionalHolidayMap, now]
+  );
   const [activeSlot, setActiveSlot] = useState<{
     day: DayOfWeek;
     date: string;
@@ -467,6 +514,13 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
               const holiday = lecState.config.holidays.find(
                 (h) => h.date === activeSlot.date
               );
+              const institutionalHolidayLabel = institutionalHolidayMap.get(activeSlot.date);
+              const slotRestriction = checkLessonRegistrationRestriction(
+                activeSlot.date,
+                lecState.config,
+                institutionalHolidayLabel,
+                now
+              );
               return (
                 <LessonFormPanel
                   date={activeSlot.date}
@@ -483,7 +537,8 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
                   config={lecState.config}
                   courseWeeklyHomeworkCount={rowMetrics?.homeworkCount ?? 0}
                   courseWeeklyMaterialsCount={rowMetrics?.materialsCount ?? 0}
-                  holidayLabel={holiday?.label}
+                  holidayLabel={holiday?.label ?? institutionalHolidayLabel}
+                  restriction={slotRestriction}
                   onSave={(record) => {
                     const res = saveLessonRecord(record);
                     if (res.ok) {
@@ -503,14 +558,34 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
 
             {/* Weekly Interactive Grid */}
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              {lecState.config.enforceDailyWindow !== false && (
+                <div
+                  className={`px-3.5 py-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    todayRestriction.allowed
+                      ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-medium">
+                    {todayRestriction.allowed ? (
+                      <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>
+                      {todayRestriction.allowed
+                        ? `Registro habilitado únicamente para hoy hasta las ${formatCutoffLabel(lecState.config.dailyCutoffTime)}.`
+                        : todayRestriction.reason}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Horario Oficial de {viewTeacherProfile.fullName} · Pulsa un bloque para registrar la clase
+                    Horario de {viewTeacherProfile.fullName}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Usa exactamente el horario diseñado por Secretaría / Coordinación ({teacherScheduleSlots.length} bloques semanales).
-                  </p>
                   {activeHoliday && (
                     <p className="text-xs text-violet-700 mt-0.5">
                       Calendario institucional: {activeHoliday.label} ({activeHoliday.date})
@@ -613,21 +688,39 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
                                 v.courseId === slot.courseId &&
                                 v.blockIndex === block.index
                             );
+                            const cellRestriction = checkLessonRegistrationRestriction(
+                              cellDate,
+                              lecState.config,
+                              institutionalHolidayMap.get(cellDate),
+                              now
+                            );
                             const cellStyle = visit
                               ? 'bg-violet-50 border-violet-200 hover:bg-violet-100 text-violet-950'
                               : lesson?.status === 'registrada'
                                 ? 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100 text-emerald-950'
-                                : 'bg-amber-50/70 border-amber-200 hover:bg-amber-100 text-slate-900';
+                                : cellRestriction.allowed
+                                  ? 'bg-amber-50/70 border-amber-200 hover:bg-amber-100 text-slate-900'
+                                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-500';
 
                             return (
                               <td key={d} className="p-1.5 border-r last:border-r-0 border-slate-100">
                                 <button
                                   type="button"
                                   onClick={() => handleOpenCell(d, block.index)}
-                                  className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors min-h-[58px] ${cellStyle}`}
+                                  title={
+                                    cellRestriction.allowed
+                                      ? 'Disponible para registrar hoy'
+                                      : cellRestriction.reason
+                                  }
+                                  className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors min-h-[58px] relative ${cellStyle}`}
                                 >
-                                  <div className="font-semibold leading-tight truncate">
-                                    {course?.name ?? course?.shortName}
+                                  <div className="font-semibold leading-tight truncate flex items-center justify-between gap-1">
+                                    <span className="truncate">
+                                      {course?.name ?? course?.shortName}
+                                    </span>
+                                    {!cellRestriction.allowed && lesson?.status !== 'registrada' && (
+                                      <Lock className="w-3 h-3 shrink-0 text-slate-400" />
+                                    )}
                                   </div>
                                   <div className="text-[11px] opacity-80 truncate">
                                     {subject?.name ?? subject?.shortCode}
@@ -657,6 +750,9 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
             schedule={state.schedule}
             lessons={lecState.lessons}
             currentTeacher={currentTeacher}
+            config={lecState.config}
+            institutionalHolidayMap={institutionalHolidayMap}
+            now={now}
             onSaveReplacement={saveLessonRecord}
           />
         )}
@@ -894,6 +990,50 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
                     className="w-4 h-4 accent-blue-700"
                   />
                 </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                <label className="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                  <span className="text-xs text-slate-700">
+                    Permitir registro únicamente en el día activo de clases y hasta la hora límite
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={lecState.config.enforceDailyWindow !== false}
+                    onChange={(e) =>
+                      updateConfig({
+                        ...lecState.config,
+                        enforceDailyWindow: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-blue-700"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div>
+                    <label
+                      htmlFor="lec-cutoff-time"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Hora límite diaria de registro
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Predeterminado: 15:00 (3:00 p. m.)
+                    </p>
+                  </div>
+                  <input
+                    id="lec-cutoff-time"
+                    type="time"
+                    value={lecState.config.dailyCutoffTime || '15:00'}
+                    onChange={(e) =>
+                      updateConfig({
+                        ...lecState.config,
+                        dailyCutoffTime: e.target.value || '15:00',
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
+                  />
+                </div>
               </div>
             </div>
 

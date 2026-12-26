@@ -6,7 +6,9 @@ import {
   LeccionarioState,
   LessonRecord,
   TeacherDocument,
+  checkLessonRegistrationRestriction,
 } from '../types/leccionario';
+import { loadInstitutionalEvents } from '../data/institutionalSchedule';
 
 const LECCIONARIO_STORAGE_KEY = 'khipuescolar_leccionario_v1';
 const LECCIONARIO_CHANNEL = 'khipuescolar_leccionario_sync_v1';
@@ -41,6 +43,8 @@ export const DEFAULT_LECCIONARIO_CONFIG: LeccionarioConfig = {
   ],
   ratAlertAbsenceThreshold: 2,
   ratAlertIncidentThreshold: 2,
+  enforceDailyWindow: true,
+  dailyCutoffTime: '15:00',
 };
 
 function createInitialLeccionarioState(): LeccionarioState {
@@ -138,6 +142,15 @@ function loadLeccionarioState(): LeccionarioState {
         holidays: Array.isArray(parsed.config?.holidays)
           ? parsed.config.holidays
           : DEFAULT_LECCIONARIO_CONFIG.holidays,
+        enforceDailyWindow:
+          typeof parsed.config?.enforceDailyWindow === 'boolean'
+            ? parsed.config.enforceDailyWindow
+            : DEFAULT_LECCIONARIO_CONFIG.enforceDailyWindow,
+        dailyCutoffTime:
+          typeof parsed.config?.dailyCutoffTime === 'string' &&
+          /^\d{1,2}:\d{2}$/.test(parsed.config.dailyCutoffTime)
+            ? parsed.config.dailyCutoffTime
+            : DEFAULT_LECCIONARIO_CONFIG.dailyCutoffTime,
       },
       lessons: Array.isArray(parsed.lessons) ? parsed.lessons : [],
       documents: Array.isArray(parsed.documents)
@@ -198,6 +211,23 @@ export function useLeccionario() {
 
   const saveLessonRecord = useCallback(
     (record: LessonRecord): { ok: boolean; error?: string } => {
+      const institutionalHoliday = loadInstitutionalEvents().find(
+        (ev) => ev.date === record.date && ev.category === 'Feriados'
+      );
+      const restriction = checkLessonRegistrationRestriction(
+        record.date,
+        lecState.config,
+        institutionalHoliday?.title
+      );
+      if (!restriction.allowed) {
+        return {
+          ok: false,
+          error:
+            restriction.reason ??
+            'No está permitido registrar clases fuera del día activo y horario establecido.',
+        };
+      }
+
       const existingConflict = lecState.lessons.find(
         (l) =>
           l.id !== record.id &&
@@ -223,7 +253,7 @@ export function useLeccionario() {
       });
       return { ok: true };
     },
-    [commit, lecState.lessons]
+    [commit, lecState.lessons, lecState.config]
   );
 
   const deleteLessonRecord = useCallback(

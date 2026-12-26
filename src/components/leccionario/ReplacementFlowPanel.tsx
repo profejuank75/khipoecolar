@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  Lock,
   Repeat,
   ShieldCheck,
 } from 'lucide-react';
@@ -13,8 +14,11 @@ import {
   TeacherProfile,
 } from '../../types/education';
 import {
+  LeccionarioConfig,
   LessonRecord,
+  checkLessonRegistrationRestriction,
   getDayOfWeekFromISO,
+  getLocalTodayISO,
 } from '../../types/leccionario';
 import { getCourseTimeBlocks } from '../../utils/evaluation';
 
@@ -25,6 +29,9 @@ interface ReplacementFlowPanelProps {
   schedule: ScheduleSlot[];
   lessons: LessonRecord[];
   currentTeacher: TeacherProfile;
+  config: LeccionarioConfig;
+  institutionalHolidayMap: Map<string, string>;
+  now: Date;
   onSaveReplacement: (record: LessonRecord) => { ok: boolean; error?: string };
 }
 
@@ -35,13 +42,16 @@ export const ReplacementFlowPanel: React.FC<ReplacementFlowPanelProps> = ({
   schedule,
   lessons,
   currentTeacher,
+  config,
+  institutionalHolidayMap,
+  now,
   onSaveReplacement,
 }) => {
   const orderedCourses = useMemo(
     () => [...courses].sort((a, b) => a.order - b.order),
     [courses]
   );
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getLocalTodayISO());
   const [courseId, setCourseId] = useState(orderedCourses[0]?.id ?? '');
   const [blockIndex, setBlockIndex] = useState<number>(0);
   const [subjectId, setSubjectId] = useState<string>('');
@@ -99,9 +109,28 @@ export const ReplacementFlowPanel: React.FC<ReplacementFlowPanelProps> = ({
   );
 
   const activeTimeBlock = timeBlocks.find((b) => b.index === blockIndex) ?? timeBlocks[0];
+  const restriction = useMemo(
+    () =>
+      checkLessonRegistrationRestriction(
+        date,
+        config,
+        institutionalHolidayMap.get(date),
+        now
+      ),
+    [date, config, institutionalHolidayMap, now]
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!restriction.allowed) {
+      setFeedback({
+        type: 'err',
+        text:
+          restriction.reason ??
+          'No está permitido registrar reemplazos fuera del día activo y horario establecido.',
+      });
+      return;
+    }
     if (!selectedCourse || !effectiveSubject) {
       setFeedback({ type: 'err', text: 'Selecciona un curso y una asignatura válida.' });
       return;
@@ -246,6 +275,16 @@ export const ReplacementFlowPanel: React.FC<ReplacementFlowPanelProps> = ({
           </div>
         </div>
 
+        {!restriction.allowed && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+            <Lock className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+            <div>
+              <p className="font-semibold">Registro de reemplazo bloqueado</p>
+              <p className="mt-0.5">{restriction.reason}</p>
+            </div>
+          </div>
+        )}
+
         {duplicateExists && (
           <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
@@ -355,8 +394,8 @@ export const ReplacementFlowPanel: React.FC<ReplacementFlowPanelProps> = ({
           </div>
           <button
             type="submit"
-            disabled={Boolean(duplicateExists) || !effectiveSubject}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg"
+            disabled={Boolean(duplicateExists) || !effectiveSubject || !restriction.allowed}
+            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg"
           >
             Registrar reemplazo
           </button>

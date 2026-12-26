@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   Bell,
@@ -25,6 +25,18 @@ import {
 import { CourseSvgCover } from './CourseSvgCover';
 import { Avatar } from './Avatar';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
+import { InstitutionalCalendarModal } from './InstitutionalCalendarModal';
+import {
+  CATEGORY_STYLES,
+  InstitutionalEvent,
+  SCHEDULE_CATEGORIES,
+  ScheduleCategory,
+  formatDateISO,
+  formatMonthYearLabel,
+  loadInstitutionalEvents,
+  saveInstitutionalEvents,
+  subscribeInstitutionalEvents,
+} from '../data/institutionalSchedule';
 
 interface TeacherCoursesViewProps {
   teacher: TeacherProfile;
@@ -52,8 +64,67 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   const [selectedSchool, setSelectedSchool] = useState(
     state.institutionName || 'Unidad Educativa Andes College'
   );
-  const [currentMonthDate, setCurrentMonthDate] = useState(new Date(2026, 11, 1)); // December 2026
+  const [currentMonthDate, setCurrentMonthDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [institutionalEvents, setInstitutionalEvents] = useState<InstitutionalEvent[]>(() =>
+    loadInstitutionalEvents()
+  );
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
   const [showNormativaModal, setShowNormativaModal] = useState(false);
+
+  useEffect(() => {
+    return subscribeInstitutionalEvents((updated) => {
+      setInstitutionalEvents(updated);
+    });
+  }, []);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, InstitutionalEvent[]>();
+    for (const ev of institutionalEvents) {
+      const list = map.get(ev.date);
+      if (list) list.push(ev);
+      else map.set(ev.date, [ev]);
+    }
+    return map;
+  }, [institutionalEvents]);
+
+  const calendarGridData = useMemo(() => {
+    const year = currentMonthDate.getFullYear();
+    const month = currentMonthDate.getMonth();
+    const firstDayJs = new Date(year, month, 1).getDay(); // 0=Sun..6=Sat
+    const leadingEmpty = (firstDayJs + 6) % 7; // Convert to Monday=0..Sunday=6
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const now = new Date();
+    const todayIso = formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
+    return { year, month, leadingEmpty, daysInMonth, todayIso };
+  }, [currentMonthDate]);
+
+  const handleAddInstitutionalEvent = (
+    date: string,
+    category: ScheduleCategory,
+    title: string,
+    createdBy: string
+  ) => {
+    const newEvent: InstitutionalEvent = {
+      id: `crono-custom-${Date.now()}`,
+      date,
+      category,
+      title,
+      isCustom: true,
+      createdBy,
+    };
+    const next = [...institutionalEvents, newEvent];
+    setInstitutionalEvents(next);
+    saveInstitutionalEvents(next);
+  };
+
+  const handleDeleteInstitutionalEvent = (eventId: string) => {
+    const next = institutionalEvents.filter((ev) => ev.id !== eventId);
+    setInstitutionalEvents(next);
+    saveInstitutionalEvents(next);
+  };
 
   const tutorCourse = teacher.tutorCourseId
     ? state.courses.find((c) => c.id === teacher.tutorCourseId)
@@ -547,22 +618,37 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
         {/* Interactive Calendar Widget */}
         <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-display font-bold text-slate-900">
-              Diciembre 2026
-            </h4>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-display font-bold text-slate-900">
+                {formatMonthYearLabel(currentMonthDate)}
+              </h4>
+              <p className="text-[10px] font-medium text-slate-500">
+                Cronograma Institucional
+              </p>
+            </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setCurrentMonthDate(new Date(2026, 10, 1))}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-600"
+                onClick={() =>
+                  setCurrentMonthDate(
+                    (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+                  )
+                }
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors"
+                aria-label="Mes anterior"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={() => setCurrentMonthDate(new Date(2026, 11, 1))}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-600"
+                onClick={() =>
+                  setCurrentMonthDate(
+                    (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+                  )
+                }
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors"
+                aria-label="Mes siguiente"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -571,32 +657,87 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
           <div className="grid grid-cols-7 gap-1 text-center text-xs">
             {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d) => (
-              <span key={d} className="font-semibold text-slate-400 py-1">
+              <span key={d} className="font-semibold text-slate-400 py-1 text-[11px]">
                 {d}
               </span>
             ))}
-            {Array.from({ length: 31 }, (_, i) => {
+            {Array.from({ length: calendarGridData.leadingEmpty }, (_, i) => (
+              <span key={`empty-${i}`} className="py-1.5" />
+            ))}
+            {Array.from({ length: calendarGridData.daysInMonth }, (_, i) => {
               const dayNum = i + 1;
-              const isToday = dayNum === 18;
-              const hasEvent = [5, 12, 18, 20].includes(dayNum);
+              const isoDate = formatDateISO(
+                calendarGridData.year,
+                calendarGridData.month,
+                dayNum
+              );
+              const dayEvents = eventsByDate.get(isoDate) ?? [];
+              const hasEvent = dayEvents.length > 0;
+              const isToday = isoDate === calendarGridData.todayIso;
+              const primaryCategory = hasEvent
+                ? dayEvents.reduce((best, curr) =>
+                    CATEGORY_STYLES[curr.category].priority >
+                    CATEGORY_STYLES[best.category].priority
+                      ? curr
+                      : best
+                  ).category
+                : null;
+              const uniqueCategories = Array.from(
+                new Set(dayEvents.map((ev) => ev.category))
+              ).slice(0, 3);
+              const tooltipText = hasEvent
+                ? dayEvents.map((ev) => `• ${ev.category}: ${ev.title}`).join('\n')
+                : 'Sin hitos programados (clic para añadir si eres autoridad)';
+
               return (
-                <div
-                  key={dayNum}
-                  className={`py-1.5 rounded-lg text-xs font-medium relative ${
+                <button
+                  key={isoDate}
+                  type="button"
+                  onClick={() => setSelectedCalendarDate(isoDate)}
+                  title={tooltipText}
+                  className={`py-1.5 rounded-lg text-xs font-medium relative transition-colors focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                     isToday
                       ? 'bg-blue-700 text-white font-bold shadow-xs'
-                      : hasEvent
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-slate-700 hover:bg-slate-50'
+                      : primaryCategory
+                      ? `${CATEGORY_STYLES[primaryCategory].dayBg} ${CATEGORY_STYLES[primaryCategory].dayText} font-semibold ring-1 ring-inset ${CATEGORY_STYLES[primaryCategory].dayRing}`
+                      : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {dayNum}
-                  {hasEvent && !isToday && (
-                    <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-blue-600" />
+                  <span>{dayNum}</span>
+                  {hasEvent && (
+                    <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 flex items-center gap-0.5">
+                      {uniqueCategories.map((cat) => (
+                        <span
+                          key={cat}
+                          className={`w-1 h-1 rounded-full ${
+                            isToday ? 'bg-white' : CATEGORY_STYLES[cat].dot
+                          }`}
+                        />
+                      ))}
+                    </span>
                   )}
-                </div>
+                </button>
               );
             })}
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {SCHEDULE_CATEGORIES.map((cat) => (
+                <span
+                  key={cat}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-600"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${CATEGORY_STYLES[cat].dot}`}
+                  />
+                  {cat}
+                </span>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-500">
+              Clic en cualquier fecha para ver el resumen o gestionar hitos.
+            </p>
           </div>
         </div>
 
@@ -650,6 +791,18 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
       <MinEducNormativaModal
         isOpen={showNormativaModal}
         onClose={() => setShowNormativaModal(false)}
+      />
+
+      <InstitutionalCalendarModal
+        isOpen={selectedCalendarDate !== null}
+        selectedDate={selectedCalendarDate}
+        eventsForDate={
+          selectedCalendarDate ? eventsByDate.get(selectedCalendarDate) ?? [] : []
+        }
+        teachers={state.teachers}
+        onClose={() => setSelectedCalendarDate(null)}
+        onAddEvent={handleAddInstitutionalEvent}
+        onDeleteEvent={handleDeleteInstitutionalEvent}
       />
     </div>
   );

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
+  Calendar as CalendarIcon,
   Eye,
   EyeOff,
   HelpCircle,
@@ -18,6 +20,20 @@ import {
 import { KhipuLogo } from './KhipuLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
+import { SecretaryNoticesModal } from './SecretaryNoticesModal';
+import {
+  InstitutionalEvent,
+  loadInstitutionalEvents,
+  subscribeInstitutionalEvents,
+} from '../data/institutionalSchedule';
+import {
+  InstitutionalNotice,
+  NoticePriority,
+  loadInstitutionalNotices,
+  saveInstitutionalNotices,
+  subscribeInstitutionalNotices,
+} from '../data/institutionalNotices';
+import { getLocalTodayISO } from '../types/leccionario';
 
 interface LoginScreenProps {
   institutionName: string;
@@ -39,6 +55,79 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>('docente');
   const [error, setError] = useState<string | null>(null);
+  const [showNoticesModal, setShowNoticesModal] = useState(false);
+  const [scheduleEvents, setScheduleEvents] = useState<InstitutionalEvent[]>(() =>
+    loadInstitutionalEvents()
+  );
+  const [notices, setNotices] = useState<InstitutionalNotice[]>(() =>
+    loadInstitutionalNotices()
+  );
+
+  useEffect(() => {
+    const unsubSchedule = subscribeInstitutionalEvents(setScheduleEvents);
+    const unsubNotices = subscribeInstitutionalNotices(setNotices);
+    return () => {
+      unsubSchedule();
+      unsubNotices();
+    };
+  }, []);
+
+  const upcomingEvents = useMemo(() => {
+    const todayIso = getLocalTodayISO();
+    const sorted = [...scheduleEvents]
+      .filter((ev) => ev.date >= todayIso)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    // Avoid repeating consecutive identical titles (e.g., multi-day vacations) in the compact card
+    const seenTitles = new Set<string>();
+    const unique: InstitutionalEvent[] = [];
+    for (const ev of sorted) {
+      const key = `${ev.category}:${ev.title.trim().toLowerCase()}`;
+      if (seenTitles.has(key)) continue;
+      seenTitles.add(key);
+      unique.push(ev);
+      if (unique.length >= 6) break;
+    }
+    return unique;
+  }, [scheduleEvents]);
+
+  const handleAddNotice = (
+    title: string,
+    body: string,
+    priority: NoticePriority,
+    authorName: string,
+    authorRole: string
+  ) => {
+    const nextNotice: InstitutionalNotice = {
+      id: `aviso-${Date.now()}`,
+      title,
+      body,
+      date: getLocalTodayISO(),
+      priority,
+      authorName,
+      authorRole,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [nextNotice, ...notices];
+    setNotices(next);
+    saveInstitutionalNotices(next);
+  };
+
+  const handleDeleteNotice = (noticeId: string) => {
+    const next = notices.filter((n) => n.id !== noticeId);
+    setNotices(next);
+    saveInstitutionalNotices(next);
+  };
+
+  const formatMiniDate = (isoDate: string): string => {
+    const parts = isoDate.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d
+      .toLocaleDateString('es-EC', { day: '2-digit', month: 'short' })
+      .replace('.', '')
+      .toUpperCase();
+  };
 
   const validateCredentials = (): TeacherProfile | null => {
     const cleanCedula = cedula.trim();
@@ -106,25 +195,111 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </p>
         </div>
 
-        {/* Floating Feature Art / Illustration Graphic */}
+        {/* Floating Institutional Notices & Upcoming Schedule Card */}
         <div className="relative z-10 my-10 lg:my-0 flex items-center justify-center">
-          <div className="w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between text-xs text-blue-200">
-              <span className="font-mono">Módulo Activo</span>
-              <span className="px-2 py-0.5 rounded bg-white/20 text-white">Computación & Robótica</span>
+          <div className="w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                <Bell className="w-3.5 h-3.5 text-amber-300" />
+                <span>Avisos y Cronograma</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowNoticesModal(true)}
+                className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[11px] font-medium text-white transition-colors inline-flex items-center gap-1"
+              >
+                <Lock className="w-3 h-3" />
+                <span>Secretaría</span>
+              </button>
             </div>
+
             <div className="space-y-2">
-              <div className="h-3 w-3/4 bg-white/30 rounded-full" />
-              <div className="h-3 w-1/2 bg-white/20 rounded-full" />
+              {notices.slice(0, 2).map((notice) => (
+                <button
+                  key={notice.id}
+                  type="button"
+                  onClick={() => setShowNoticesModal(true)}
+                  className="w-full text-left rounded-2xl bg-white/15 hover:bg-white/20 border border-white/15 px-3.5 py-2.5 transition-colors space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          notice.priority === 'urgente' ? 'bg-amber-300' : 'bg-sky-200'
+                        }`}
+                      />
+                      {notice.priority === 'urgente' ? 'Aviso Urgente' : 'Secretaría'}
+                    </span>
+                    <span className="text-[10px] font-mono text-blue-100 tabular-nums">
+                      {formatMiniDate(notice.date)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-white line-clamp-1">
+                    {notice.title}
+                  </p>
+                  <p className="text-[11px] text-blue-100 line-clamp-1">
+                    {notice.body}
+                  </p>
+                </button>
+              ))}
+
+              {upcomingEvents.slice(0, notices.length > 0 ? 2 : 3).map((ev) => {
+                const dotColor =
+                  ev.category === 'Feriados'
+                    ? 'bg-rose-300'
+                    : ev.category === 'Cierres'
+                    ? 'bg-amber-300'
+                    : ev.category === 'Institucional'
+                    ? 'bg-emerald-300'
+                    : 'bg-sky-200';
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => setShowNoticesModal(true)}
+                    className="w-full text-left rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 px-3 py-2 transition-colors flex items-start gap-2.5"
+                  >
+                    <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[10px] font-mono font-semibold text-white shrink-0 tabular-nums">
+                      {formatMiniDate(ev.date)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-white leading-snug line-clamp-1">
+                        {ev.title}
+                      </p>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-blue-200">
+                        <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+                        {ev.category}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {notices.length === 0 && upcomingEvents.length === 0 && (
+                <div className="rounded-xl bg-white/10 border border-white/10 px-3 py-3 text-xs text-blue-100 text-center">
+                  Sin avisos o fechas próximas registradas.
+                </div>
+              )}
             </div>
-            <div className="pt-2 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center font-bold">
-                1.º
+
+            <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-2xl bg-white/20 flex items-center justify-center font-bold text-sm">
+                  1.º
+                </div>
+                <div className="text-xs">
+                  <div className="font-semibold">1.º EGB a 3.º BGU</div>
+                  <div className="text-blue-200">Curriculares y Ley LOEI</div>
+                </div>
               </div>
-              <div className="text-xs">
-                <div className="font-semibold">1.º EGB a 3.º BGU</div>
-                <div className="text-blue-200">Curriculares y Ley LOEI</div>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowNoticesModal(true)}
+                className="text-[11px] font-semibold text-blue-100 hover:text-white inline-flex items-center gap-1 shrink-0 transition-colors"
+              >
+                <CalendarIcon className="w-3 h-3" />
+                <span>Ver todos</span>
+              </button>
             </div>
           </div>
         </div>
@@ -292,6 +467,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
       </div>
       <OfflineIndicator />
+      <SecretaryNoticesModal
+        isOpen={showNoticesModal}
+        notices={notices}
+        upcomingEvents={upcomingEvents}
+        teachers={teachers}
+        onClose={() => setShowNoticesModal(false)}
+        onAddNotice={handleAddNotice}
+        onDeleteNotice={handleDeleteNotice}
+      />
     </div>
   );
 };

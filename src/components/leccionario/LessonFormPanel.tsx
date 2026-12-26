@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FileText,
   Layers,
+  Lock,
   Plus,
   Save,
   Trash2,
@@ -24,6 +25,7 @@ import {
   BehaviorIncidentEntry,
   LeccionarioConfig,
   LessonRecord,
+  LessonRegistrationCheck,
   TeacherDocument,
 } from '../../types/leccionario';
 import { getCourseTimeBlocks } from '../../utils/evaluation';
@@ -44,6 +46,7 @@ interface LessonFormPanelProps {
   courseWeeklyHomeworkCount: number;
   courseWeeklyMaterialsCount: number;
   holidayLabel?: string;
+  restriction?: LessonRegistrationCheck;
   onSave: (record: LessonRecord) => { ok: boolean; error?: string };
   onClose: () => void;
 }
@@ -64,9 +67,11 @@ export const LessonFormPanel: React.FC<LessonFormPanelProps> = ({
   courseWeeklyHomeworkCount,
   courseWeeklyMaterialsCount,
   holidayLabel,
+  restriction,
   onSave,
   onClose,
 }) => {
+  const isLocked = Boolean(restriction && !restriction.allowed);
   const timeBlocks = useMemo(() => getCourseTimeBlocks(course.stage), [course.stage]);
   const [groupConsecutive, setGroupConsecutive] = useState<boolean>(() =>
     existingRecord
@@ -184,6 +189,13 @@ export const LessonFormPanel: React.FC<LessonFormPanelProps> = ({
   };
 
   const handleSubmit = (status: 'borrador' | 'registrada') => {
+    if (isLocked) {
+      setErrorMsg(
+        restriction?.reason ??
+          'El registro de clases no está habilitado fuera del día activo y horario permitido.'
+      );
+      return;
+    }
     if (status === 'registrada' && topic.trim().length < 3) {
       setErrorMsg('Ingresa el tema o actividad desarrollada antes de registrar la clase.');
       return;
@@ -256,12 +268,21 @@ export const LessonFormPanel: React.FC<LessonFormPanelProps> = ({
       </div>
 
       <div className="p-5 space-y-5">
+        {isLocked && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+            <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Registro bloqueado (solo lectura)</p>
+              <p className="mt-0.5">{restriction?.reason}</p>
+            </div>
+          </div>
+        )}
+
         {holidayLabel && (
           <div className="p-3 rounded-lg bg-violet-50 border border-violet-200 text-xs text-violet-900 flex items-center gap-2">
             <Calendar className="w-4 h-4 text-violet-700 shrink-0" />
             <span>
-              <strong>Aviso de calendario institucional:</strong> {holidayLabel}. Confirma si
-              corresponde registrar una clase extraordinaria.
+              <strong>Aviso de calendario institucional:</strong> {holidayLabel}.
             </span>
           </div>
         )}
@@ -621,8 +642,9 @@ export const LessonFormPanel: React.FC<LessonFormPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200">
           <button
             type="button"
+            disabled={isLocked}
             onClick={() => handleSubmit('borrador')}
-            className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5"
+            className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg inline-flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Guardar borrador</span>
@@ -634,12 +656,13 @@ export const LessonFormPanel: React.FC<LessonFormPanelProps> = ({
               onClick={onClose}
               className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
             >
-              Cancelar
+              {isLocked ? 'Cerrar' : 'Cancelar'}
             </button>
             <button
               type="button"
+              disabled={isLocked}
               onClick={() => handleSubmit('registrada')}
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg inline-flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>{existingRecord?.status === 'registrada' ? 'Actualizar registro' : 'Registrar clase'}</span>
