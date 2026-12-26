@@ -21,6 +21,7 @@ import { EarlyAlertPrefill } from '../types/education';
 
 export type PortalSection =
   | 'mis_cursos'
+  | 'leccionario'
   | 'coordinacion'
   | 'resumen'
   | 'cursos'

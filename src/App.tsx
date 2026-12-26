@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookMarked,
   BookOpen,
   Calendar,
   ClipboardList,
@@ -29,6 +30,7 @@ import { MobileParentStudentApp } from './components/MobileParentStudentApp';
 import { LoginScreen } from './components/LoginScreen';
 import { TeacherCoursesView } from './components/TeacherCoursesView';
 import { CoordinatorWorkload } from './components/CoordinatorWorkload';
+import { LeccionarioModule } from './components/leccionario/LeccionarioModule';
 import { RatVideoTutorial } from './components/RatVideoTutorial';
 import { KhipuLogo } from './components/KhipuLogo';
 import { Avatar } from './components/Avatar';
@@ -203,6 +205,7 @@ const PlatformWorkspace: React.FC = () => {
     isManagementRole(activeRole)
       ? [
           ['coordinacion', 'Carga Horaria'],
+          ['leccionario', 'Leccionario'],
           ['cursos', 'Cursos'],
           ['horarios', 'Horarios'],
           ['notas', 'Notas'],
@@ -212,6 +215,7 @@ const PlatformWorkspace: React.FC = () => {
         ]
       : [
           ['mis_cursos', 'Mis Cursos'],
+          ['leccionario', 'Leccionario'],
           ['actividades', 'Actividades'],
           ['notas', 'Notas'],
           ['alertas', 'Alertas RAT'],
@@ -222,6 +226,7 @@ const PlatformWorkspace: React.FC = () => {
 
   const sectionIcons: Record<PortalSection, React.ElementType> = {
     mis_cursos: BookOpen,
+    leccionario: BookMarked,
     actividades: ClipboardList,
     notas: GraduationCap,
     asistencia: UserCheck,
@@ -235,6 +240,7 @@ const PlatformWorkspace: React.FC = () => {
 
   const mobileShortLabels: Record<PortalSection, string> = {
     mis_cursos: 'Cursos',
+    leccionario: 'Lecc.',
     actividades: 'Tareas',
     notas: 'Notas',
     asistencia: 'Asist.',
@@ -506,6 +512,14 @@ const PlatformWorkspace: React.FC = () => {
                   onSwitchRole={handleSwitchRole}
                 />
               )}
+              {section === 'leccionario' && (
+                <LeccionarioModule
+                  currentTeacher={currentTeacher}
+                  activeRole={activeRole}
+                  onActivateEarlyAlert={handleActivateEarlyAlert}
+                  onNavigateSection={(sec) => setSection(sec as PortalSection)}
+                />
+              )}
               {section === 'resumen' && (
                 <DashboardOverview
                   onNavigate={setSection}
@@ -567,7 +581,7 @@ const PlatformWorkspace: React.FC = () => {
       {workspaceMode === 'portal' && currentTeacher && (
         <nav
           aria-label="Navegación móvil del portal"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-7 items-center px-1 pb-[env(safe-area-inset-bottom)]"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 flex items-center overflow-x-auto px-1 pb-[env(safe-area-inset-bottom)] gap-0.5"
         >
           {navItems.map(([key, label]) => {
             const Icon = sectionIcons[key];
@@ -577,7 +591,7 @@ const PlatformWorkspace: React.FC = () => {
                 key={key}
                 type="button"
                 onClick={() => setSection(key)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors ${
+                className={`min-h-[44px] min-w-[54px] flex-1 flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors shrink-0 ${
                   active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-900'
                 }`}
               >

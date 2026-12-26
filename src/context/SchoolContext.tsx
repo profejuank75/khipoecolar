@@ -402,14 +402,26 @@ function serializeMieeConfig(miee: MieeConfig): Record<string, unknown> {
     formativeMaxPerYear: Math.max(0, Math.min(60, Number(miee.formativeMaxPerYear) || 0)),
     formativeEvidenceCountMid: Math.max(1, Math.min(10, Number(miee.formativeEvidenceCountMid) || 2)),
     formativeEvidenceCountLow: Math.max(1, Math.min(10, Number(miee.formativeEvidenceCountLow) || 3)),
-    summativeDirectMin: Number(miee.summativeDirectMin) || 7.01,
-    summativeDirectMax: Number(miee.summativeDirectMax) || 8.99,
+    summativeDirectMin: Math.max(
+      0,
+      Math.min(10, Number.isFinite(Number(miee.summativeDirectMin)) ? Number(miee.summativeDirectMin) : 7.01)
+    ),
+    summativeDirectMax: Math.max(
+      0,
+      Math.min(10, Number.isFinite(Number(miee.summativeDirectMax)) ? Number(miee.summativeDirectMax) : 8.99)
+    ),
     summativeDirectCap: Math.max(0, Math.min(10, Number(miee.summativeDirectCap) || 9.0)),
     summativeDirectMaxPerSubject: Math.max(0, Math.min(10, Number(miee.summativeDirectMaxPerSubject) || 1)),
     summativeDirectMaxOverall: Math.max(0, Math.min(30, Number(miee.summativeDirectMaxOverall) || 3)),
     summativeDirectRequestBusinessDays: Math.max(1, Math.min(30, Number(miee.summativeDirectRequestBusinessDays) || 2)),
-    summativeReinfMin: Number(miee.summativeReinfMin) || 0.01,
-    summativeReinfMax: Number(miee.summativeReinfMax) || 6.99,
+    summativeReinfMin: Math.max(
+      0,
+      Math.min(10, Number.isFinite(Number(miee.summativeReinfMin)) ? Number(miee.summativeReinfMin) : 0.01)
+    ),
+    summativeReinfMax: Math.max(
+      0,
+      Math.min(10, Number.isFinite(Number(miee.summativeReinfMax)) ? Number(miee.summativeReinfMax) : 6.99)
+    ),
     summativeReinfCap: Math.max(0, Math.min(10, Number(miee.summativeReinfCap) || 7.0)),
     summativeReinfFormula:
       miee.summativeReinfFormula === 'promedio_3_miee_644'
@@ -1000,6 +1012,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             'interdisciplinar',
             'examen',
           ];
+          const isFiniteNum = (v: unknown): v is number =>
+            typeof v === 'number' && Number.isFinite(v);
           const hasValidEvalModel =
             Object.keys(rawEval).every((k) => allowedEvalKeys.has(k)) &&
             typeof rawEval.presetId === 'string' &&
@@ -1008,17 +1022,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             rawEval.lawReferenceName.length <= 160 &&
             typeof rawEval.regimeLabel === 'string' &&
             rawEval.regimeLabel.length <= 160 &&
-            typeof rawEval.scaleMax === 'number' &&
+            isFiniteNum(rawEval.scaleMax) &&
             rawEval.scaleMax > 0 &&
             rawEval.scaleMax <= 100 &&
-            typeof rawEval.passingScore === 'number' &&
+            isFiniteNum(rawEval.passingScore) &&
             rawEval.passingScore >= 0 &&
             rawEval.passingScore <= 100 &&
             (!('mieeReinforcementMode' in rawEval) ||
               rawEval.mieeReinforcementMode === 'insumo_adicional' ||
               rawEval.mieeReinforcementMode === 'promedio_insumo_tope_7') &&
             Object.keys(rawWeights).length === requiredWeightKeys.length &&
-            requiredWeightKeys.every((k) => typeof rawWeights[k] === 'number');
+            requiredWeightKeys.every((k) => isFiniteNum(rawWeights[k]));
 
           const rawPeriods = Array.isArray(rootData.periods) ? rootData.periods : [];
           const hasValidPeriods =
@@ -1038,7 +1052,70 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const needsInstNameFix =
             rawInstName.length < 2 || rawInstName === LEGACY_SCHOOL_NAME;
           const hasValidOwner = rootData.ownerId === uid;
-          const needsMieeBackfill = !rootData.mieeConfig || typeof rootData.mieeConfig !== 'object';
+          const rawMiee =
+            rootData.mieeConfig &&
+            typeof rootData.mieeConfig === 'object' &&
+            !Array.isArray(rootData.mieeConfig)
+              ? (rootData.mieeConfig as Record<string, unknown>)
+              : null;
+          const needsMieeBackfill = !rawMiee;
+          const requiredMieeKeys = [
+            'documentTitle',
+            'actaNumber',
+            'approvalDate',
+            'validityPeriod',
+            'version',
+            'effectiveDate',
+            'levelsSummary',
+            'status',
+            'projectIncludedInSummative',
+            'formativeMaxPerTrimester',
+            'formativeMaxPerYear',
+            'formativeEvidenceCountMid',
+            'formativeEvidenceCountLow',
+            'summativeDirectMin',
+            'summativeDirectMax',
+            'summativeDirectCap',
+            'summativeDirectMaxPerSubject',
+            'summativeDirectMaxOverall',
+            'summativeDirectRequestBusinessDays',
+            'summativeReinfMin',
+            'summativeReinfMax',
+            'summativeReinfCap',
+            'summativeReinfFormula',
+            'summativeReinfMaxPerSubject',
+            'summativeReinfMaxOverall',
+            'summativeReinfRequestBusinessDays',
+            'summativeReinfApplyDays',
+            'preserveOriginalIfLower',
+            'excludeSupletorio',
+            'exactSevenAction',
+            'alertMissingConsecutive',
+            'alertMissingAccumulated',
+            'alertQualitativeRange',
+            'changeLog',
+          ];
+          const allowedMieeKeys = new Set([
+            ...requiredMieeKeys,
+            'approvedBy',
+            'approvedAt',
+            'updatedBy',
+            'updatedAt',
+          ]);
+          const hasValidMieeConfig =
+            !rawMiee ||
+            (requiredMieeKeys.every((k) => k in rawMiee) &&
+              Object.keys(rawMiee).every((k) => allowedMieeKeys.has(k)) &&
+              (rawMiee.status === 'borrador' || rawMiee.status === 'aprobado') &&
+              (rawMiee.summativeReinfFormula === 'promedio_2' ||
+                rawMiee.summativeReinfFormula === 'promedio_3_miee_644') &&
+              rawMiee.exactSevenAction === 'revision_institucional' &&
+              Array.isArray(rawMiee.changeLog) &&
+              rawMiee.changeLog.length <= 15 &&
+              (rawMiee.changeLog.length === 0 ||
+                (Boolean(rawMiee.changeLog[0]) &&
+                  typeof rawMiee.changeLog[0] === 'object' &&
+                  !Array.isArray(rawMiee.changeLog[0]))));
 
           const needsFullRewrite =
             hasUnknownRootKeys ||
@@ -1047,7 +1124,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             !hasValidPeriods ||
             !hasValidActivePeriod ||
             !hasValidAcademicYear ||
-            !hasValidOwner;
+            !hasValidOwner ||
+            !hasValidMieeConfig ||
+            (needsInstNameFix && Boolean(rawMiee));
 
           if (needsFullRewrite) {
             const fallbackModel = LAW_PRESETS.loei_trimestral_70_30;
@@ -1062,10 +1141,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ? rawActivePeriodId
               : normalizeSlotIdPart(firstPeriodId) || 'per-t1';
             const canonicalMiee = serializeMieeConfig(
-              !needsMieeBackfill
+              rawMiee
                 ? {
                     ...DEFAULT_ANDES_MIEE_CONFIG,
-                    ...(rootData.mieeConfig as Partial<MieeConfig>),
+                    ...(rawMiee as Partial<MieeConfig>),
                   }
                 : DEFAULT_ANDES_MIEE_CONFIG
             );
@@ -1095,13 +1174,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   fallbackModel.regimeLabel
                 ),
                 scaleMax:
-                  typeof rawEval.scaleMax === 'number' &&
+                  isFiniteNum(rawEval.scaleMax) &&
                   rawEval.scaleMax > 0 &&
                   rawEval.scaleMax <= 100
                     ? rawEval.scaleMax
                     : fallbackModel.scaleMax,
                 passingScore:
-                  typeof rawEval.passingScore === 'number' &&
+                  isFiniteNum(rawEval.passingScore) &&
                   rawEval.passingScore >= 0 &&
                   rawEval.passingScore <= 100
                     ? rawEval.passingScore
@@ -1111,15 +1190,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     ? 'promedio_insumo_tope_7'
                     : 'insumo_adicional',
                 weights: {
-                  tarea: typeof rawWeights.tarea === 'number' ? rawWeights.tarea : 25,
-                  leccion: typeof rawWeights.leccion === 'number' ? rawWeights.leccion : 25,
-                  taller: typeof rawWeights.taller === 'number' ? rawWeights.taller : 10,
-                  proyecto: typeof rawWeights.proyecto === 'number' ? rawWeights.proyecto : 10,
-                  interdisciplinar:
-                    typeof rawWeights.interdisciplinar === 'number'
-                      ? rawWeights.interdisciplinar
-                      : 10,
-                  examen: typeof rawWeights.examen === 'number' ? rawWeights.examen : 20,
+                  tarea: isFiniteNum(rawWeights.tarea) ? rawWeights.tarea : 25,
+                  leccion: isFiniteNum(rawWeights.leccion) ? rawWeights.leccion : 25,
+                  taller: isFiniteNum(rawWeights.taller) ? rawWeights.taller : 10,
+                  proyecto: isFiniteNum(rawWeights.proyecto) ? rawWeights.proyecto : 10,
+                  interdisciplinar: isFiniteNum(rawWeights.interdisciplinar)
+                    ? rawWeights.interdisciplinar
+                    : 10,
+                  examen: isFiniteNum(rawWeights.examen) ? rawWeights.examen : 20,
                 },
               },
               mieeConfig: canonicalMiee,
@@ -1145,6 +1223,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
       } catch (err) {
+        console.warn('School root migration failed:', {
+          uid,
+          error: err instanceof Error ? err.message : String(err),
+        });
         handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`);
       }
 
