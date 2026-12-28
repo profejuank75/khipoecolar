@@ -8,6 +8,7 @@ import {
   HelpCircle,
   KeyRound,
   Lock,
+  Mail,
   Smartphone,
   UserCheck,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { KhipuLogo } from './KhipuLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
 import { SecretaryNoticesModal } from './SecretaryNoticesModal';
+import { EmailAuthModal } from './EmailAuthModal';
 import {
   InstitutionalEvent,
   loadInstitutionalEvents,
@@ -56,6 +58,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [selectedRole, setSelectedRole] = useState<UserRole>('docente');
   const [error, setError] = useState<string | null>(null);
   const [showNoticesModal, setShowNoticesModal] = useState(false);
+  const [showEmailAuthModal, setShowEmailAuthModal] = useState(false);
   const [scheduleEvents, setScheduleEvents] = useState<InstitutionalEvent[]>(() =>
     loadInstitutionalEvents()
   );
@@ -460,9 +463,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </button>
           </div>
 
-          <div className="pt-2 flex items-center justify-center gap-2 text-xs text-slate-500">
-            <HelpCircle className="w-4 h-4 text-blue-700" />
-            <span>Centro de soporte y ayuda institucional</span>
+          <div className="pt-2 flex flex-col items-center gap-2 text-xs text-slate-500">
+            <button
+              type="button"
+              onClick={() => setShowEmailAuthModal(true)}
+              className="w-full py-2.5 px-4 text-xs font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>Acceso Nube (Correo y Clave · sin ventana de Google)</span>
+            </button>
+            <div className="flex items-center justify-center gap-2">
+              <HelpCircle className="w-4 h-4 text-blue-700" />
+              <span>Centro de soporte y ayuda institucional</span>
+            </div>
           </div>
         </div>
       </div>
@@ -475,6 +488,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         onClose={() => setShowNoticesModal(false)}
         onAddNotice={handleAddNotice}
         onDeleteNotice={handleDeleteNotice}
+      />
+      <EmailAuthModal
+        isOpen={showEmailAuthModal}
+        onClose={() => setShowEmailAuthModal(false)}
       />
     </div>
   );

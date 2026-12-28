@@ -19,6 +19,7 @@ import {
   Scale,
   Search,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -48,6 +49,7 @@ import {
 import { Avatar } from './Avatar';
 import { MieeConfigPanel } from './MieeConfigPanel';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
+import { AuthorizedStaffModal } from './AuthorizedStaffModal';
 
 const STANDARD_SUBJECTS = [
   'Acompañamiento Integral en el Aula',
@@ -188,6 +190,8 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     cloudConnected,
     cloudSyncing,
     firebaseUser,
+    isSchoolMemberView,
+    schoolMembers,
     pendingSyncCount,
     localSaveWarning,
     signInGoogle,
@@ -210,6 +214,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [showCsvPanel, setShowCsvPanel] = useState(false);
   const [confirmClearSchedules, setConfirmClearSchedules] = useState(false);
   const [showNormativaModal, setShowNormativaModal] = useState(false);
+  const [showAuthorizedStaffModal, setShowAuthorizedStaffModal] = useState(false);
 
   // Feedback message
   const [statusMessage, setStatusMessage] = useState<{
@@ -1611,6 +1616,19 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                       : 'Conectar Nube (Auto-guardado)'}
               </span>
             </button>
+            {!isSchoolMemberView && (
+              <button
+                type="button"
+                onClick={() => setShowAuthorizedStaffModal(true)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                title="Autorizar correos de docentes y secretaría sin Google"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
+                <span>
+                  Correos Autorizados{schoolMembers.length > 0 ? ` (${schoolMembers.length})` : ''}
+                </span>
+              </button>
+            )}
             {teacherFilter !== 'all' && (
               <button
                 type="button"
@@ -2183,6 +2201,10 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
       <MinEducNormativaModal
         isOpen={showNormativaModal}
         onClose={() => setShowNormativaModal(false)}
+      />
+      <AuthorizedStaffModal
+        isOpen={showAuthorizedStaffModal}
+        onClose={() => setShowAuthorizedStaffModal(false)}
       />
     </div>
   );

@@ -264,6 +264,37 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["kind", "payload", "ownerId", "createdAt", "updatedAt"]
+    },
+    "SchoolMember": {
+      "title": "SchoolMember",
+      "description": "Docente o personal autorizado para sincronizar con una escuela mediante correo verificado.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "cedula": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{10}$" },
+        "role": { "type": "string", "enum": ["docente", "coordinador", "secretaria", "tutor", "rector", "inspector", "dece"] },
+        "active": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "cedula", "role", "active", "ownerId", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Vínculo de lectura rápida entre el UID de un docente y su escuela autorizada.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cedula": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{10}$" },
+        "role": { "type": "string", "enum": ["docente", "coordinador", "secretaria", "tutor", "rector", "inspector", "dece"] },
+        "active": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "cedula", "role", "active", "ownerId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -318,6 +349,14 @@
     "/schools/{schoolId}/institutionalData/{dataId}": {
       "schema": { "$ref": "#/entities/InstitutionalData" },
       "description": "Cronograma institucional y avisos de secretaría."
+    },
+    "/schools/{schoolId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/SchoolMember" },
+      "description": "Personal autorizado de la escuela (membresías revocables)."
+    },
+    "/userMemberships/{userId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "Índice de escuela asignada por UID de usuario."
     }
   }
 }

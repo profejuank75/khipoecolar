@@ -1,10 +1,15 @@
 import { initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -121,6 +126,36 @@ export async function completeGoogleRedirectSignIn(): Promise<User | null> {
   }
 }
 
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return result.user;
+}
+
+export async function registerWithEmail(email: string, password: string): Promise<User> {
+  const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  try {
+    await sendEmailVerification(result.user);
+  } catch {
+    // Allow UI to offer resend if verification email is throttled
+  }
+  return result.user;
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  if (!auth.currentUser) throw new Error('No hay sesión activa.');
+  await sendEmailVerification(auth.currentUser);
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function reloadCurrentUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  await reload(auth.currentUser);
+  return auth.currentUser;
+}
+
 export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
 }
@@ -128,6 +163,20 @@ export async function signOutFirebase(): Promise<void> {
 export function describeAuthError(error: unknown): string {
   const code = (error as { code?: string })?.code ?? '';
   switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'El acceso por correo y contraseña aún no está activado en Firebase Console (Authentication → Sign-in method → Correo electrónico/contraseña).';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Correo o contraseña incorrectos. Verifica tus datos o crea tu cuenta institucional.';
+    case 'auth/email-already-in-use':
+      return 'Este correo ya está registrado. Inicia sesión con tu clave o usa "¿Olvidaste tu clave?".';
+    case 'auth/weak-password':
+      return 'La contraseña debe tener al menos 6 caracteres.';
+    case 'auth/invalid-email':
+      return 'Ingresa un correo electrónico válido.';
+    case 'auth/too-many-requests':
+      return 'Demasiados intentos seguidos. Espera un minuto antes de intentar nuevamente.';
     case 'auth/popup-blocked':
       return isStandaloneWindow()
         ? 'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes en el icono de la barra de direcciones (arriba a la derecha) o usa el botón "Entrar sin ventana emergente".'
@@ -139,11 +188,11 @@ export function describeAuthError(error: unknown): string {
     case 'auth/unauthorized-domain':
       return 'Este dominio aún no está autorizado en Firebase Authentication. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains para activar el guardado automático en la nube en este sitio.';
     case 'auth/operation-not-supported-in-this-environment':
-      return 'Este navegador no admite ventanas emergentes de Google. Abre la app en Chrome o Edge actualizado para conectar la nube; mientras tanto tus cambios siguen guardados localmente.';
+      return 'Este navegador no admite ventanas emergentes de Google. Usa el acceso con Correo y Clave o abre la app en Chrome/Edge actualizado.';
     case 'auth/network-request-failed':
-      return 'Sin conexión a internet para validar la sesión de Google. Los cambios quedan guardados localmente en cola y se sincronizarán al recuperar conexión.';
+      return 'Sin conexión a internet para validar la sesión. Los cambios quedan guardados localmente en cola y se sincronizarán al recuperar conexión.';
     default:
-      return 'No se pudo conectar la sesión del administrador. Tus cambios siguen guardados localmente en cola hasta que puedas conectar la nube.';
+      return 'No se pudo conectar la sesión en la nube. Tus cambios siguen guardados localmente en cola.';
   }
 }
 

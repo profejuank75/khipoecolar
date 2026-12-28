@@ -184,7 +184,7 @@ function loadLeccionarioState(): LeccionarioState {
 }
 
 export function useLeccionario() {
-  const { authReady, firebaseUser } = useSchool();
+  const { authReady, membershipReady, firebaseUser, activeSchoolId } = useSchool();
   const [lecState, setLecState] = useState<LeccionarioState>(loadLeccionarioState);
   const lecStateRef = useRef<LeccionarioState>(lecState);
   const deletedIdsRef = useRef<Set<string>>(new Set());
@@ -220,8 +220,8 @@ export function useLeccionario() {
 
   const upsertCloudItem = useCallback(
     async (kind: 'lesson' | 'document' | 'visit' | 'config', rawId: string, value: unknown) => {
-      if (!firebaseUser?.emailVerified) return;
-      const uid = firebaseUser.uid;
+      if (!firebaseUser?.emailVerified || !activeSchoolId) return;
+      const uid = activeSchoolId;
       const docId = toSafeItemId(rawId);
       const payload = JSON.stringify(value);
       if (payload.length < 2 || payload.length > 50000) return;
@@ -250,28 +250,28 @@ export function useLeccionario() {
         console.warn('Error sincronizando Leccionario:', docId, err);
       }
     },
-    [firebaseUser]
+    [firebaseUser, activeSchoolId]
   );
 
   const deleteCloudItem = useCallback(
     async (rawId: string) => {
       const docId = toSafeItemId(rawId);
       deletedIdsRef.current.add(docId);
-      if (!firebaseUser?.emailVerified) return;
-      const uid = firebaseUser.uid;
+      if (!firebaseUser?.emailVerified || !activeSchoolId) return;
+      const uid = activeSchoolId;
       try {
         await deleteDoc(doc(db, 'schools', uid, 'leccionarioItems', docId));
       } catch (err) {
         console.warn('Error eliminando registro de Leccionario:', docId, err);
       }
     },
-    [firebaseUser]
+    [firebaseUser, activeSchoolId]
   );
 
   // Real-time Firestore listener for Leccionario items
   useEffect(() => {
-    if (!authReady || !firebaseUser?.emailVerified) return;
-    const uid = firebaseUser.uid;
+    if (!authReady || !membershipReady || !firebaseUser?.emailVerified || !activeSchoolId) return;
+    const uid = activeSchoolId;
     const q = query(
       collection(db, 'schools', uid, 'leccionarioItems'),
       where('ownerId', '==', uid),
@@ -378,7 +378,7 @@ export function useLeccionario() {
     );
 
     return unsub;
-  }, [authReady, firebaseUser, persistLocal, upsertCloudItem]);
+  }, [authReady, membershipReady, firebaseUser, activeSchoolId, persistLocal, upsertCloudItem]);
 
   useEffect(() => {
     let ch: BroadcastChannel | null = null;
