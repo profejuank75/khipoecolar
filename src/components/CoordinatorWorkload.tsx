@@ -217,6 +217,10 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     text: string;
     canTryRedirect?: boolean;
   } | null>(null);
+  const [cloudInlineStatus, setCloudInlineStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Pending workload edits per subjectId (allows editing and explicitly clicking "Guardar Carga Horaria")
   const [pendingEdits, setPendingEdits] = useState<
@@ -450,26 +454,22 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     try {
       const result = await refreshTeachersFromCloud();
       const accountLabel = firebaseUser?.email ? ` (${firebaseUser.email})` : '';
-      if (result.totalCount > 2) {
-        const extraNote =
-          result.pushedCount > 0
-            ? ` y se subieron ${result.pushedCount} registro(s) que solo estaban en este navegador`
-            : '';
-        showFeedback(
-          `Nube sincronizada${accountLabel}: ${result.totalCount} docente(s) en total (${result.cloudCount} en Firestore${extraNote}).`
-        );
-      } else {
-        const extraNote =
-          result.pushedCount > 0
-            ? ` Se subieron ${result.pushedCount} registro(s) local(es).`
-            : '';
-        showFeedback(
-          `Conectado${accountLabel}. En Firestore solo hay ${result.totalCount} docente(s) guardado(s).${extraNote} Verifica que la vista previa de AI Studio y este navegador usen exactamente la misma cuenta Google y pulsa este botón en el Preview para subirlos.`,
-          'success'
-        );
-      }
+      const msg =
+        result.totalCount > 2
+          ? `Nube sincronizada${accountLabel}: ${result.totalCount} docente(s) en total (${result.cloudCount} en Firestore${
+              result.pushedCount > 0
+                ? ` y ${result.pushedCount} registro(s) subidos ahora`
+                : ''
+            }).`
+          : `Conectado${accountLabel}. En Firestore solo hay ${result.totalCount} docente(s)${
+              result.pushedCount > 0 ? ` (${result.pushedCount} subidos ahora)` : ''
+            }. Si ves más docentes en otra ventana o Preview, verifica que tenga este mismo correo y pulsa este botón allí para subirlos.`;
+      showFeedback(msg, 'success');
+      setCloudInlineStatus({ type: 'success', text: msg });
     } catch (err) {
-      showFeedback(describeAuthError(err), 'error');
+      const text = describeAuthError(err);
+      showFeedback(text, 'error');
+      setCloudInlineStatus({ type: 'error', text });
     } finally {
       setReloadingCloud(false);
     }
@@ -480,18 +480,30 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     try {
       await signInGoogle();
       showFeedback('Nube conectada. Guardado automático activo.');
+      setCloudInlineStatus({
+        type: 'success',
+        text: 'Nube conectada. Sincronizando registros...',
+      });
       try {
-        await refreshTeachersFromCloud();
+        const result = await refreshTeachersFromCloud();
+        setCloudInlineStatus({
+          type: 'success',
+          text: `Sincronizado: ${result.cloudCount} docente(s) en Firestore${
+            result.pushedCount > 0 ? `, ${result.pushedCount} registro(s) subidos ahora` : ''
+          }.`,
+        });
       } catch {
         // Subscription listener will synchronize automatically.
       }
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
+      const text = describeAuthError(err);
       setStatusMessage({
         type: 'error',
-        text: describeAuthError(err),
+        text,
         canTryRedirect: code === 'auth/popup-blocked' && isStandaloneWindow(),
       });
+      setCloudInlineStatus({ type: 'error', text });
     } finally {
       setConnectingCloud(false);
     }
@@ -1610,6 +1622,39 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
             )}
           </div>
         </div>
+
+        {(cloudConnected || cloudInlineStatus) && (
+          <div
+            className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+              cloudInlineStatus?.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}
+          >
+            <span>
+              {cloudInlineStatus ? (
+                cloudInlineStatus.text
+              ) : (
+                <>
+                  Cuenta conectada:{' '}
+                  <strong>{firebaseUser?.email ?? 'Google verificado'}</strong> (ID:{' '}
+                  {firebaseUser?.uid ? firebaseUser.uid.slice(0, 6) : '---'}) ·{' '}
+                  {state.teachers.length} docente(s) y {state.schedule.length} bloque(s) cargados.
+                </>
+              )}
+            </span>
+            {cloudInlineStatus && (
+              <button
+                type="button"
+                onClick={() => setCloudInlineStatus(null)}
+                className="text-slate-400 hover:text-slate-700 shrink-0"
+                aria-label="Cerrar estado"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
 
         {localSaveWarning && (
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
