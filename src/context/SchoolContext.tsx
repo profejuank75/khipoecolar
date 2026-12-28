@@ -1749,6 +1749,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const mergedSubjects = [...cloudSubjects, ...localOnlySubjects];
 
       // Push any local-only teachers/subjects/scheduleSlots back up so nothing stays orphaned locally
+      const VALID_ROLES = new Set(['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece']);
+      const VALID_ILLUSTRATIONS = new Set(['computacion', 'robotica', 'matematica', 'lengua', 'ciencias', 'general']);
+      const VALID_DAYS = new Set(['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes']);
+      const isSafeFirestoreId = (v: unknown): v is string =>
+        typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(v);
+
       let pushedCount = 0;
       const toPushTeachers = mergedTeachers.filter(
         (t) => !cloudTeacherIds.has(t.id) && !cloudCedulas.has((t.cedula ?? '').trim())
@@ -1783,7 +1789,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
           if (cleanCedula.length !== 10) continue;
           const docId = normalizeSlotIdPart(t.id);
-          if (cloudTeacherIds.has(docId)) continue;
+          if (!isSafeFirestoreId(docId) || cloudTeacherIds.has(docId)) continue;
+          const safeRoles = Array.isArray(t.roles)
+            ? t.roles.filter((r) => VALID_ROLES.has(r)).slice(0, 7)
+            : [];
+          const safeTutorCourseId = t.tutorCourseId ? normalizeSlotIdPart(t.tutorCourseId) : '';
+          const safeAvatarUrl = typeof t.avatarUrl === 'string' && t.avatarUrl.trim().length > 0
+            ? t.avatarUrl.trim().slice(0, 300)
+            : '';
           ops.push({
             ref: doc(db, 'schools', uid, 'teachers', docId),
             data: {
@@ -1791,9 +1804,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               fullName: cleanMinStr(t.fullName, 120, 'Docente Institucional'),
               title: cleanMinStr(t.title, 120, 'Docente de Planta'),
               specialty: cleanMinStr(t.specialty, 160, 'Educación General'),
-              roles: Array.isArray(t.roles) && t.roles.length > 0 ? t.roles.slice(0, 7) : ['docente'],
-              ...(t.tutorCourseId ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) } : {}),
-              ...(t.avatarUrl ? { avatarUrl: cleanStr(t.avatarUrl, 300) } : {}),
+              roles: safeRoles.length > 0 ? safeRoles : ['docente'],
+              ...(isSafeFirestoreId(safeTutorCourseId) ? { tutorCourseId: safeTutorCourseId } : {}),
+              ...(safeAvatarUrl ? { avatarUrl: safeAvatarUrl } : {}),
               ownerId: uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -1802,18 +1815,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         for (const s of localOnlySubjects) {
           const docId = normalizeSlotIdPart(s.id);
-          if (cloudSubjectIds.has(docId)) continue;
+          const safeCourseId = normalizeSlotIdPart(s.courseId);
+          const safeTeacherId = normalizeSlotIdPart(s.teacherId);
+          if (!isSafeFirestoreId(docId) || !isSafeFirestoreId(safeCourseId) || !isSafeFirestoreId(safeTeacherId) || cloudSubjectIds.has(docId)) {
+            continue;
+          }
+          const safeShortCode = cleanStr(s.shortCode, 10, 'MAT') || 'MAT';
+          const safeAccent = cleanMinStr(s.accentColor, 24, '#1d4ed8');
+          const safeIll = VALID_ILLUSTRATIONS.has(s.illustrationType) ? s.illustrationType : 'general';
           ops.push({
             ref: doc(db, 'schools', uid, 'subjects', docId),
             data: {
-              courseId: s.courseId,
+              courseId: safeCourseId,
               name: cleanMinStr(s.name, 100, 'Asignatura'),
-              shortCode: cleanStr(s.shortCode, 10, 'MAT'),
-              teacherId: s.teacherId,
+              shortCode: safeShortCode,
+              teacherId: safeTeacherId,
               teacherName: cleanMinStr(s.teacherName, 120, 'Docente'),
               weeklyHours: Math.max(1, Math.min(20, Number(s.weeklyHours) || 2)),
-              accentColor: cleanStr(s.accentColor, 24, '#1d4ed8'),
-              illustrationType: s.illustrationType,
+              accentColor: safeAccent.length >= 4 ? safeAccent : '#1d4ed8',
+              illustrationType: safeIll,
               ownerId: uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -1821,14 +1841,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         for (const sl of localOnlySlots) {
-          const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
+          const safeCourseId = normalizeSlotIdPart(sl.courseId);
+          const safeSubjectId = normalizeSlotIdPart(sl.subjectId);
+          const safeBlock = Math.max(0, Math.min(12, Math.floor(Number(sl.blockIndex) || 0)));
+          if (!isSafeFirestoreId(safeCourseId) || !isSafeFirestoreId(safeSubjectId) || !VALID_DAYS.has(sl.day)) {
+            continue;
+          }
+          const safeSlotId = `slot-${safeCourseId}-${normalizeSlotIdPart(sl.day)}-${safeBlock}`;
           ops.push({
             ref: doc(db, 'schools', uid, 'scheduleSlots', safeSlotId),
             data: {
-              courseId: sl.courseId,
+              courseId: safeCourseId,
               day: sl.day,
-              blockIndex: sl.blockIndex,
-              subjectId: sl.subjectId,
+              blockIndex: safeBlock,
+              subjectId: safeSubjectId,
               teacherName: cleanMinStr(sl.teacherName, 120, 'Docente'),
               room: cleanMinStr(sl.room, 80, 'Aula'),
               ownerId: uid,
@@ -1838,13 +1864,26 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         for (let i = 0; i < ops.length; i += 350) {
-          const batch = writeBatch(db);
-          for (const op of ops.slice(i, i + 350)) {
-            batch.set(op.ref, op.data);
+          const chunk = ops.slice(i, i + 350);
+          try {
+            const batch = writeBatch(db);
+            for (const op of chunk) {
+              batch.set(op.ref, op.data);
+            }
+            await batch.commit();
+            pushedCount += chunk.length;
+          } catch {
+            // Fallback per-doc so a single rejected record never blocks the rest
+            for (const op of chunk) {
+              try {
+                await setDoc(op.ref, op.data);
+                pushedCount += 1;
+              } catch (singleErr) {
+                console.warn('Registro omitido al subir a Firestore:', op.ref.path, singleErr);
+              }
+            }
           }
-          await batch.commit();
         }
-        pushedCount = ops.length;
       }
 
       commitLocal((prev) => ({
@@ -1940,19 +1979,35 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Wait until school doc exists or ensure it cleanly
         await ensureSchoolRootDoc(uid, current);
 
+        const VALID_ROLES = new Set(['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece']);
+        const VALID_ILLUSTRATIONS = new Set(['computacion', 'robotica', 'matematica', 'lengua', 'ciencias', 'general']);
+        const VALID_DAYS = new Set(['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes']);
+        const isSafeFirestoreId = (v: unknown): v is string =>
+          typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(v);
+
         const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
         for (const t of missingTeachers) {
           const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+          const docId = normalizeSlotIdPart(t.id);
+          if (cleanCedula.length !== 10 || !isSafeFirestoreId(docId)) continue;
+          const safeRoles = Array.isArray(t.roles)
+            ? t.roles.filter((r) => VALID_ROLES.has(r)).slice(0, 7)
+            : [];
+          const safeTutorCourseId = t.tutorCourseId ? normalizeSlotIdPart(t.tutorCourseId) : '';
+          const safeAvatarUrl =
+            typeof t.avatarUrl === 'string' && t.avatarUrl.trim().length > 0
+              ? t.avatarUrl.trim().slice(0, 300)
+              : '';
           ops.push({
-            ref: doc(db, 'schools', uid, 'teachers', normalizeSlotIdPart(t.id)),
+            ref: doc(db, 'schools', uid, 'teachers', docId),
             data: {
               cedula: cleanCedula,
               fullName: cleanMinStr(t.fullName, 120, 'Docente Institucional'),
               title: cleanMinStr(t.title, 120, 'Docente de Planta'),
               specialty: cleanMinStr(t.specialty, 160, 'Educación General'),
-              roles: Array.isArray(t.roles) && t.roles.length > 0 ? t.roles.slice(0, 7) : ['docente'],
-              ...(t.tutorCourseId ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) } : {}),
-              ...(t.avatarUrl ? { avatarUrl: cleanStr(t.avatarUrl, 300) } : {}),
+              roles: safeRoles.length > 0 ? safeRoles : ['docente'],
+              ...(isSafeFirestoreId(safeTutorCourseId) ? { tutorCourseId: safeTutorCourseId } : {}),
+              ...(safeAvatarUrl ? { avatarUrl: safeAvatarUrl } : {}),
               ownerId: uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -1966,17 +2021,26 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (canPushSubjects) {
           for (const s of missingSubjects) {
+            const docId = normalizeSlotIdPart(s.id);
+            const safeCourseId = normalizeSlotIdPart(s.courseId);
+            const safeTeacherId = normalizeSlotIdPart(s.teacherId);
+            if (!isSafeFirestoreId(docId) || !isSafeFirestoreId(safeCourseId) || !isSafeFirestoreId(safeTeacherId)) {
+              continue;
+            }
+            const safeShortCode = cleanStr(s.shortCode, 10, 'MAT') || 'MAT';
+            const safeAccent = cleanMinStr(s.accentColor, 24, '#1d4ed8');
+            const safeIll = VALID_ILLUSTRATIONS.has(s.illustrationType) ? s.illustrationType : 'general';
             ops.push({
-              ref: doc(db, 'schools', uid, 'subjects', normalizeSlotIdPart(s.id)),
+              ref: doc(db, 'schools', uid, 'subjects', docId),
               data: {
-                courseId: s.courseId,
+                courseId: safeCourseId,
                 name: cleanMinStr(s.name, 100, 'Asignatura'),
-                shortCode: cleanStr(s.shortCode, 10, 'MAT'),
-                teacherId: s.teacherId,
+                shortCode: safeShortCode,
+                teacherId: safeTeacherId,
                 teacherName: cleanMinStr(s.teacherName, 120, 'Docente'),
                 weeklyHours: Math.max(1, Math.min(20, Number(s.weeklyHours) || 2)),
-                accentColor: cleanStr(s.accentColor, 24, '#1d4ed8'),
-                illustrationType: s.illustrationType,
+                accentColor: safeAccent.length >= 4 ? safeAccent : '#1d4ed8',
+                illustrationType: safeIll,
                 ownerId: uid,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
@@ -1986,14 +2050,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (canPushSlots) {
           for (const sl of missingSlots) {
-            const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
+            const safeCourseId = normalizeSlotIdPart(sl.courseId);
+            const safeSubjectId = normalizeSlotIdPart(sl.subjectId);
+            const safeBlock = Math.max(0, Math.min(12, Math.floor(Number(sl.blockIndex) || 0)));
+            if (!isSafeFirestoreId(safeCourseId) || !isSafeFirestoreId(safeSubjectId) || !VALID_DAYS.has(sl.day)) {
+              continue;
+            }
+            const safeSlotId = `slot-${safeCourseId}-${normalizeSlotIdPart(sl.day)}-${safeBlock}`;
             ops.push({
               ref: doc(db, 'schools', uid, 'scheduleSlots', safeSlotId),
               data: {
-                courseId: sl.courseId,
+                courseId: safeCourseId,
                 day: sl.day,
-                blockIndex: sl.blockIndex,
-                subjectId: sl.subjectId,
+                blockIndex: safeBlock,
+                subjectId: safeSubjectId,
                 teacherName: cleanMinStr(sl.teacherName, 120, 'Docente'),
                 room: cleanMinStr(sl.room, 80, 'Aula'),
                 ownerId: uid,
@@ -2006,14 +2076,30 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (ops.length === 0) return;
 
+        let succeeded = 0;
         for (let i = 0; i < ops.length; i += 350) {
-          const batch = writeBatch(db);
-          for (const op of ops.slice(i, i + 350)) {
-            batch.set(op.ref, op.data);
+          const chunk = ops.slice(i, i + 350);
+          try {
+            const batch = writeBatch(db);
+            for (const op of chunk) {
+              batch.set(op.ref, op.data);
+            }
+            await batch.commit();
+            succeeded += chunk.length;
+          } catch {
+            for (const op of chunk) {
+              try {
+                await setDoc(op.ref, op.data);
+                succeeded += 1;
+              } catch (singleErr) {
+                console.warn('Registro omitido en auto-respaldo:', op.ref.path, singleErr);
+              }
+            }
           }
-          await batch.commit();
         }
-        setCloudHasData(true);
+        if (succeeded > 0) {
+          setCloudHasData(true);
+        }
       } catch (err) {
         console.warn('Auto-respaldo inicial pendiente:', err);
       }

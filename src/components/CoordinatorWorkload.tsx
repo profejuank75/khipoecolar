@@ -187,6 +187,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     clearSchedule,
     cloudConnected,
     cloudSyncing,
+    firebaseUser,
     pendingSyncCount,
     localSaveWarning,
     signInGoogle,
@@ -448,13 +449,14 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     setReloadingCloud(true);
     try {
       const result = await refreshTeachersFromCloud();
+      const accountLabel = firebaseUser?.email ? ` (${firebaseUser.email})` : '';
       if (result.totalCount > 2) {
         const extraNote =
           result.pushedCount > 0
             ? ` y se subieron ${result.pushedCount} registro(s) que solo estaban en este navegador`
             : '';
         showFeedback(
-          `Nube sincronizada: ${result.totalCount} docente(s) en total (${result.cloudCount} en Firestore${extraNote}).`
+          `Nube sincronizada${accountLabel}: ${result.totalCount} docente(s) en total (${result.cloudCount} en Firestore${extraNote}).`
         );
       } else {
         const extraNote =
@@ -462,7 +464,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
             ? ` Se subieron ${result.pushedCount} registro(s) local(es).`
             : '';
         showFeedback(
-          `Conectado a la nube. En Firestore solo hay ${result.totalCount} docente(s) guardado(s).${extraNote} Si ves más docentes en la vista previa de AI Studio, ábrela con esta misma cuenta Google y pulsa este botón para subirlos a la nube.`,
+          `Conectado${accountLabel}. En Firestore solo hay ${result.totalCount} docente(s) guardado(s).${extraNote} Verifica que la vista previa de AI Studio y este navegador usen exactamente la misma cuenta Google y pulsa este botón en el Preview para subirlos.`,
           'success'
         );
       }
