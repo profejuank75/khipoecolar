@@ -1640,11 +1640,38 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
 
+      // Check existing IDs per subcollection so updates NEVER overwrite immutable ownerId/createdAt
+      const subNames = Array.from(new Set(ops.map((item) => item.path[2])));
+      const existingBySub = new Map<string, Set<string>>();
+      await Promise.all(
+        subNames.map(async (subName) => {
+          const snap = await getDocs(
+            query(
+              collection(db, 'schools', uid, subName),
+              where('ownerId', '==', uid),
+              limit(subName === 'scheduleSlots' ? 1000 : 500)
+            )
+          );
+          existingBySub.set(subName, new Set(snap.docs.map((d) => d.id)));
+        })
+      );
+
       for (let i = 0; i < ops.length; i += 350) {
         const batch = writeBatch(db);
         const chunk = ops.slice(i, i + 350);
         for (const item of chunk) {
-          batch.set(doc(db, ...item.path), item.data);
+          const subName = item.path[2];
+          const docId = item.path[3];
+          const docRef = doc(db, ...item.path);
+          if (existingBySub.get(subName)?.has(docId)) {
+            const updatePayload: Record<string, unknown> = { ...item.data };
+            delete updatePayload.ownerId;
+            delete updatePayload.createdAt;
+            updatePayload.updatedAt = serverTimestamp();
+            batch.update(docRef, updatePayload);
+          } else {
+            batch.set(docRef, item.data);
+          }
         }
         await batch.commit();
       }
@@ -1721,12 +1748,31 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       const mergedSubjects = [...cloudSubjects, ...localOnlySubjects];
 
-      // Push any local-only teachers/subjects back up so nothing stays orphaned locally
+      // Push any local-only teachers/subjects/scheduleSlots back up so nothing stays orphaned locally
       let pushedCount = 0;
       const toPushTeachers = mergedTeachers.filter(
         (t) => !cloudTeacherIds.has(t.id) && !cloudCedulas.has((t.cedula ?? '').trim())
       );
-      if (toPushTeachers.length > 0 || localOnlySubjects.length > 0) {
+
+      let localOnlySlots: ScheduleSlot[] = [];
+      try {
+        const slotsSnap = await getDocs(
+          query(
+            collection(db, 'schools', uid, 'scheduleSlots'),
+            where('ownerId', '==', uid),
+            limit(1000)
+          )
+        );
+        const cloudSlotIds = new Set(slotsSnap.docs.map((d) => d.id));
+        localOnlySlots = current.schedule.filter((sl) => {
+          const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
+          return !cloudSlotIds.has(safeSlotId) && !deletedSlotIdsRef.current.has(safeSlotId);
+        });
+      } catch {
+        localOnlySlots = [];
+      }
+
+      if (toPushTeachers.length > 0 || localOnlySubjects.length > 0 || localOnlySlots.length > 0) {
         await ensureSchoolRootDoc(uid, {
           ...current,
           teachers: mergedTeachers,
@@ -1736,8 +1782,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         for (const t of toPushTeachers) {
           const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
           if (cleanCedula.length !== 10) continue;
+          const docId = normalizeSlotIdPart(t.id);
+          if (cloudTeacherIds.has(docId)) continue;
           ops.push({
-            ref: doc(db, 'schools', uid, 'teachers', normalizeSlotIdPart(t.id)),
+            ref: doc(db, 'schools', uid, 'teachers', docId),
             data: {
               cedula: cleanCedula,
               fullName: cleanMinStr(t.fullName, 120, 'Docente Institucional'),
@@ -1753,8 +1801,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         for (const s of localOnlySubjects) {
+          const docId = normalizeSlotIdPart(s.id);
+          if (cloudSubjectIds.has(docId)) continue;
           ops.push({
-            ref: doc(db, 'schools', uid, 'subjects', normalizeSlotIdPart(s.id)),
+            ref: doc(db, 'schools', uid, 'subjects', docId),
             data: {
               courseId: s.courseId,
               name: cleanMinStr(s.name, 100, 'Asignatura'),
@@ -1764,6 +1814,23 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               weeklyHours: Math.max(1, Math.min(20, Number(s.weeklyHours) || 2)),
               accentColor: cleanStr(s.accentColor, 24, '#1d4ed8'),
               illustrationType: s.illustrationType,
+              ownerId: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+          });
+        }
+        for (const sl of localOnlySlots) {
+          const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
+          ops.push({
+            ref: doc(db, 'schools', uid, 'scheduleSlots', safeSlotId),
+            data: {
+              courseId: sl.courseId,
+              day: sl.day,
+              blockIndex: sl.blockIndex,
+              subjectId: sl.subjectId,
+              teacherName: cleanMinStr(sl.teacherName, 120, 'Docente'),
+              room: cleanMinStr(sl.room, 80, 'Aula'),
               ownerId: uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -1801,6 +1868,157 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setCloudSyncing(false);
     }
   }, [firebaseUser, commitLocal, ensureSchoolRootDoc]);
+
+  // One-time automatic backfill: when signed in on a browser that already has local-only records
+  // (e.g. teachers/subjects/schedule saved before cloud sync), push ONLY missing records to Firestore.
+  const autoBackfillRanRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authReady || !firebaseUser?.emailVerified) return;
+    const uid = firebaseUser.uid;
+    if (autoBackfillRanRef.current === uid) return;
+    autoBackfillRanRef.current = uid;
+
+    (async () => {
+      try {
+        const current = stateRef.current;
+        const [teachersSnap, subjectsSnap, slotsSnap] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, 'schools', uid, 'teachers'),
+              where('ownerId', '==', uid),
+              limit(200)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', uid, 'subjects'),
+              where('ownerId', '==', uid),
+              limit(350)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', uid, 'scheduleSlots'),
+              where('ownerId', '==', uid),
+              limit(1000)
+            )
+          ),
+        ]);
+
+        const cloudTeacherIds = new Set(teachersSnap.docs.map((d) => d.id));
+        const cloudCedulas = new Set(
+          teachersSnap.docs
+            .map((d) => String((d.data() as { cedula?: string }).cedula ?? '').trim())
+            .filter((c) => c.length > 0)
+        );
+        const cloudSubjectIds = new Set(subjectsSnap.docs.map((d) => d.id));
+        const cloudSlotIds = new Set(slotsSnap.docs.map((d) => d.id));
+
+        const missingTeachers = current.teachers.filter((t) => {
+          const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+          return (
+            cleanCedula.length === 10 &&
+            !cloudTeacherIds.has(normalizeSlotIdPart(t.id)) &&
+            !cloudCedulas.has(cleanCedula)
+          );
+        });
+        const missingSubjects = current.subjects.filter((s) => {
+          const docId = normalizeSlotIdPart(s.id);
+          return !cloudSubjectIds.has(docId) && !deletedSubjectIdsRef.current.has(s.id);
+        });
+        const missingSlots = current.schedule.filter((sl) => {
+          const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
+          return !cloudSlotIds.has(safeSlotId) && !deletedSlotIdsRef.current.has(safeSlotId);
+        });
+
+        // Only auto-backfill when this browser actually holds teachers/subjects/slots missing in Firestore
+        // and avoid pushing default seed teachers when Firestore already has them by cedula.
+        if (missingTeachers.length === 0 && missingSubjects.length === 0 && missingSlots.length === 0) {
+          return;
+        }
+
+        // Wait until school doc exists or ensure it cleanly
+        await ensureSchoolRootDoc(uid, current);
+
+        const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+        for (const t of missingTeachers) {
+          const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+          ops.push({
+            ref: doc(db, 'schools', uid, 'teachers', normalizeSlotIdPart(t.id)),
+            data: {
+              cedula: cleanCedula,
+              fullName: cleanMinStr(t.fullName, 120, 'Docente Institucional'),
+              title: cleanMinStr(t.title, 120, 'Docente de Planta'),
+              specialty: cleanMinStr(t.specialty, 160, 'Educación General'),
+              roles: Array.isArray(t.roles) && t.roles.length > 0 ? t.roles.slice(0, 7) : ['docente'],
+              ...(t.tutorCourseId ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) } : {}),
+              ...(t.avatarUrl ? { avatarUrl: cleanStr(t.avatarUrl, 300) } : {}),
+              ownerId: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+          });
+        }
+        // Only backfill missing subjects/slots automatically when this browser also has custom teachers
+        // OR when Firestore has zero subjects/slots (never overwrite an existing cloud setup from a fresh PC).
+        const canPushSubjects = missingTeachers.length > 0 || cloudSubjectIds.size === 0;
+        const canPushSlots = missingTeachers.length > 0 || cloudSlotIds.size === 0;
+
+        if (canPushSubjects) {
+          for (const s of missingSubjects) {
+            ops.push({
+              ref: doc(db, 'schools', uid, 'subjects', normalizeSlotIdPart(s.id)),
+              data: {
+                courseId: s.courseId,
+                name: cleanMinStr(s.name, 100, 'Asignatura'),
+                shortCode: cleanStr(s.shortCode, 10, 'MAT'),
+                teacherId: s.teacherId,
+                teacherName: cleanMinStr(s.teacherName, 120, 'Docente'),
+                weeklyHours: Math.max(1, Math.min(20, Number(s.weeklyHours) || 2)),
+                accentColor: cleanStr(s.accentColor, 24, '#1d4ed8'),
+                illustrationType: s.illustrationType,
+                ownerId: uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+            });
+          }
+        }
+        if (canPushSlots) {
+          for (const sl of missingSlots) {
+            const safeSlotId = `slot-${normalizeSlotIdPart(sl.courseId)}-${normalizeSlotIdPart(sl.day)}-${sl.blockIndex}`;
+            ops.push({
+              ref: doc(db, 'schools', uid, 'scheduleSlots', safeSlotId),
+              data: {
+                courseId: sl.courseId,
+                day: sl.day,
+                blockIndex: sl.blockIndex,
+                subjectId: sl.subjectId,
+                teacherName: cleanMinStr(sl.teacherName, 120, 'Docente'),
+                room: cleanMinStr(sl.room, 80, 'Aula'),
+                ownerId: uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+            });
+          }
+        }
+
+        if (ops.length === 0) return;
+
+        for (let i = 0; i < ops.length; i += 350) {
+          const batch = writeBatch(db);
+          for (const op of ops.slice(i, i + 350)) {
+            batch.set(op.ref, op.data);
+          }
+          await batch.commit();
+        }
+        setCloudHasData(true);
+      } catch (err) {
+        console.warn('Auto-respaldo inicial pendiente:', err);
+      }
+    })();
+  }, [authReady, firebaseUser, ensureSchoolRootDoc]);
 
   // Helper to write a single doc to Firestore if signed in (safe upsert + persistent offline queue)
   const writeCloudDoc = useCallback(
@@ -2732,11 +2950,51 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/teachers`);
         }
+      } else if (upsertedTeachers.length > 0) {
+        // Queue CSV teacher imports locally so they auto-upload as soon as the cloud connects
+        const now = Date.now();
+        for (const t of upsertedTeachers) {
+          const docId = normalizeSlotIdPart(t.id);
+          enqueuePendingOp({
+            op: 'upsert',
+            subName: 'teachers',
+            docId,
+            data: {
+              cedula: cleanStr(t.cedula, 10),
+              fullName: cleanMinStr(t.fullName, 120, 'Docente Institucional'),
+              title: cleanMinStr(t.title, 120, 'Docente de Planta'),
+              specialty: cleanMinStr(t.specialty, 160, 'Educación General'),
+              roles: Array.isArray(t.roles) && t.roles.length > 0 ? t.roles.slice(0, 7) : ['docente'],
+              ...(t.tutorCourseId ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) } : {}),
+            },
+            isCreate: true,
+            ts: now,
+          });
+        }
+        for (const c of updatedCourses) {
+          enqueuePendingOp({
+            op: 'upsert',
+            subName: 'courses',
+            docId: normalizeSlotIdPart(c.id),
+            data: {
+              order: c.order,
+              name: cleanStr(c.name, 80),
+              shortName: cleanStr(c.shortName, 40),
+              level: cleanStr(c.level, 80),
+              stage: c.stage,
+              parallel: cleanStr(c.parallel, 10),
+              tutorName: cleanStr(c.tutorName, 120),
+              classroom: cleanStr(c.classroom, 80),
+            },
+            isCreate: true,
+            ts: now,
+          });
+        }
       }
 
       return { createdCount, updatedCount };
     },
-    [commitLocal, firebaseUser, ensureSchoolRootDoc]
+    [commitLocal, firebaseUser, ensureSchoolRootDoc, enqueuePendingOp]
   );
 
   const addStudent = useCallback(

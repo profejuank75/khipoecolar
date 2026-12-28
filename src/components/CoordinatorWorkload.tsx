@@ -451,14 +451,18 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
       if (result.totalCount > 2) {
         const extraNote =
           result.pushedCount > 0
-            ? ` y se respaldaron ${result.pushedCount} registro(s) local(es)`
+            ? ` y se subieron ${result.pushedCount} registro(s) que solo estaban en este navegador`
             : '';
         showFeedback(
-          `Docentes sincronizados: ${result.totalCount} en total (${result.cloudCount} desde la nube${extraNote}).`
+          `Nube sincronizada: ${result.totalCount} docente(s) en total (${result.cloudCount} en Firestore${extraNote}).`
         );
       } else {
+        const extraNote =
+          result.pushedCount > 0
+            ? ` Se subieron ${result.pushedCount} registro(s) local(es).`
+            : '';
         showFeedback(
-          `Conectado a la nube. Actualmente hay ${result.totalCount} docente(s) registrado(s). Puedes importar tu archivo CSV para cargar a todo el personal.`,
+          `Conectado a la nube. En Firestore solo hay ${result.totalCount} docente(s) guardado(s).${extraNote} Si ves más docentes en la vista previa de AI Studio, ábrela con esta misma cuenta Google y pulsa este botón para subirlos a la nube.`,
           'success'
         );
       }
