@@ -418,13 +418,16 @@ function mergeMandatoryTeachers(teachers: TeacherProfile[]): {
 
 function serializeMieeConfig(miee: MieeConfig): Record<string, unknown> {
   const safeLog = Array.isArray(miee.changeLog)
-    ? miee.changeLog.slice(0, 15).map((entry) => ({
-        at: cleanStr(entry.at, 40),
-        actor: cleanStr(entry.actor, 120),
-        role: entry.role,
-        action: cleanStr(entry.action, 80),
-        summary: cleanStr(entry.summary, 300),
-      }))
+    ? miee.changeLog
+        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry) && typeof entry === 'object')
+        .slice(0, 15)
+        .map((entry) => ({
+          at: cleanStr(entry.at, 40),
+          actor: cleanStr(entry.actor, 120),
+          role: entry.role,
+          action: cleanStr(entry.action, 80),
+          summary: cleanStr(entry.summary, 300),
+        }))
     : [];
 
   return {
@@ -1394,7 +1397,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           uid,
           error: err instanceof Error ? err.message : String(err),
         });
-        handleFirestoreError(err, OperationType.UPDATE, `schools/${uid}`);
+        console.error(
+          'Firestore migration error: ',
+          JSON.stringify({
+            operationType: OperationType.UPDATE,
+            path: `schools/${uid}`,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
       }
 
       const secSeed = INITIAL_SCHOOL_STATE.teachers.find((t) => t.id === 'tch-sec');
