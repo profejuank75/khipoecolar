@@ -53,6 +53,7 @@ import {
 import {
   OperationType,
   auth,
+  completeGoogleRedirectSignIn,
   db,
   handleFirestoreError,
   signInWithGooglePopup,
@@ -732,8 +733,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [persistLocalAndBroadcast]
   );
 
-  // Firebase Auth Readiness Gate
+  // Firebase Auth Readiness Gate (also finishes redirect sign-in on standalone domains like Vercel)
   useEffect(() => {
+    void completeGoogleRedirectSignIn();
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);

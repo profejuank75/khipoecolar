@@ -40,7 +40,11 @@ import {
   generateTeachersCsvTemplate,
   parseTeachersCsv,
 } from '../utils/teacherCsv';
-import { describeAuthError } from '../firebase';
+import {
+  describeAuthError,
+  isStandaloneWindow,
+  signInWithGoogleRedirect,
+} from '../firebase';
 import { Avatar } from './Avatar';
 import { MieeConfigPanel } from './MieeConfigPanel';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
@@ -210,6 +214,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error';
     text: string;
+    canTryRedirect?: boolean;
   } | null>(null);
 
   // Pending workload edits per subjectId (allows editing and explicitly clicking "Guardar Carga Horaria")
@@ -475,8 +480,23 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
         // Subscription listener will synchronize automatically.
       }
     } catch (err) {
-      showFeedback(describeAuthError(err), 'error');
+      const code = (err as { code?: string })?.code ?? '';
+      setStatusMessage({
+        type: 'error',
+        text: describeAuthError(err),
+        canTryRedirect: code === 'auth/popup-blocked' && isStandaloneWindow(),
+      });
     } finally {
+      setConnectingCloud(false);
+    }
+  };
+
+  const handleRedirectCloudSignIn = async () => {
+    setConnectingCloud(true);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      showFeedback(describeAuthError(err), 'error');
       setConnectingCloud(false);
     }
   };
@@ -1045,13 +1065,13 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
 
       {statusMessage && (
         <div
-          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-xl border text-xs font-medium flex flex-wrap items-center justify-between gap-3 ${
             statusMessage.type === 'error'
               ? 'bg-rose-50 border-rose-200 text-rose-900'
               : 'bg-emerald-50 border-emerald-200 text-emerald-900'
           }`}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-1 min-w-[220px]">
             {statusMessage.type === 'error' ? (
               <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />
             ) : (
@@ -1059,14 +1079,26 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
             )}
             <span>{statusMessage.text}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setStatusMessage(null)}
-            className="text-slate-500 hover:text-slate-800"
-            aria-label="Cerrar notificación"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {statusMessage.canTryRedirect && (
+              <button
+                type="button"
+                disabled={connectingCloud}
+                onClick={handleRedirectCloudSignIn}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 disabled:opacity-60 rounded-lg whitespace-nowrap"
+              >
+                Entrar sin ventana emergente
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStatusMessage(null)}
+              className="text-slate-500 hover:text-slate-800"
+              aria-label="Cerrar notificación"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
