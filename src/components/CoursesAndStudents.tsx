@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Plus, Search, Smartphone, UserPlus, BookPlus } from 'lucide-react';
+import { Pencil, Plus, Search, Smartphone, UserPlus, BookPlus } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { Avatar } from './Avatar';
 import { computeStudentOverallAverage } from '../utils/evaluation';
+import { Student } from '../types/education';
 
 interface CoursesAndStudentsProps {
   onOpenMobileForStudent: (studentId: string) => void;
@@ -11,7 +12,7 @@ interface CoursesAndStudentsProps {
 export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
   onOpenMobileForStudent,
 }) => {
-  const { state, addCourse, addSubject, addStudent } = useSchool();
+  const { state, addCourse, addSubject, addStudent, updateStudent, canManageDirectory } = useSchool();
   const [selectedCourseId, setSelectedCourseId] = useState<string>(
     state.courses[0]?.id ?? ''
   );
@@ -27,7 +28,9 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
   const [courseRoom, setCourseRoom] = useState('');
 
   const [showNewStudent, setShowNewStudent] = useState(false);
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [stuName, setStuName] = useState('');
+  const [stuCourseId, setStuCourseId] = useState('');
   const [stuGuardian, setStuGuardian] = useState('');
   const [stuRelation, setStuRelation] = useState('Madre');
   const [stuPhone, setStuPhone] = useState('');
@@ -74,24 +77,58 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
     setShowNewCourse(false);
   };
 
-  const handleCreateStudent = (e: React.FormEvent) => {
+  const startEditStudent = (student: Student) => {
+    setEditingStudentId(student.id);
+    setStuName(student.fullName);
+    setStuCourseId(student.courseId);
+    setStuGuardian(student.guardianName);
+    setStuRelation(student.guardianRelation);
+    setStuPhone(student.guardianPhone);
+    setStuEmail(student.guardianEmail);
+    setShowNewStudent(true);
+  };
+
+  const resetStudentForm = () => {
+    setEditingStudentId(null);
+    setStuName('');
+    setStuCourseId('');
+    setStuGuardian('');
+    setStuRelation('Madre');
+    setStuPhone('');
+    setStuEmail('');
+    setShowNewStudent(false);
+  };
+
+  const handleSaveStudent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!stuName.trim() || !stuGuardian.trim() || !selectedCourse) return;
+    if (editingStudentId) {
+      const existing = state.students.find((s) => s.id === editingStudentId);
+      if (existing) {
+        updateStudent({
+          ...existing,
+          fullName: stuName.trim(),
+          courseId: stuCourseId || existing.courseId,
+          guardianName: stuGuardian.trim(),
+          guardianRelation: stuRelation,
+          guardianPhone: stuPhone.trim() || existing.guardianPhone || '099 000 0000',
+          guardianEmail: stuEmail.trim() || existing.guardianEmail || 'familia@correo.ec',
+        });
+      }
+      resetStudentForm();
+      return;
+    }
     const nextNum = String(state.students.length + 1).padStart(3, '0');
     addStudent({
       code: `EST-2026-${nextNum}`,
       fullName: stuName.trim(),
-      courseId: selectedCourse.id,
+      courseId: stuCourseId || selectedCourse.id,
       guardianName: stuGuardian.trim(),
       guardianRelation: stuRelation,
       guardianPhone: stuPhone.trim() || '099 000 0000',
       guardianEmail: stuEmail.trim() || 'familia@correo.ec',
     });
-    setStuName('');
-    setStuGuardian('');
-    setStuPhone('');
-    setStuEmail('');
-    setShowNewStudent(false);
+    resetStudentForm();
   };
 
   const handleCreateSubject = (e: React.FormEvent) => {
@@ -291,86 +328,134 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
                     className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowNewStudent((v) => !v)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-2 whitespace-nowrap self-start"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  <span>Matricular Alumno</span>
-                </button>
+                {canManageDirectory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showNewStudent && !editingStudentId) {
+                        resetStudentForm();
+                      } else {
+                        setEditingStudentId(null);
+                        setStuName('');
+                        setStuCourseId(selectedCourse.id);
+                        setStuGuardian('');
+                        setStuRelation('Madre');
+                        setStuPhone('');
+                        setStuEmail('');
+                        setShowNewStudent(true);
+                      }
+                    }}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-2 whitespace-nowrap self-start"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>Matricular Alumno</span>
+                  </button>
+                )}
               </div>
 
               {showNewStudent && (
                 <form
-                  onSubmit={handleCreateStudent}
-                  className="p-4 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                  onSubmit={handleSaveStudent}
+                  className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
                 >
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Apellidos y Nombres
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={stuName}
-                      onChange={(e) => setStuName(e.target.value)}
-                      placeholder="Ej. Renata Villacís"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
-                    />
+                  <div className="text-xs font-semibold text-slate-800">
+                    {editingStudentId ? 'Editar Ficha del Estudiante' : 'Nuevo Estudiante'}
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Representante Legal
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={stuGuardian}
-                      onChange={(e) => setStuGuardian(e.target.value)}
-                      placeholder="Nombre del padre/madre"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Apellidos y Nombres
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={stuName}
+                        onChange={(e) => setStuName(e.target.value)}
+                        placeholder="Ej. Renata Villacís"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Curso / Paralelo
+                      </label>
+                      <select
+                        value={stuCourseId || selectedCourse.id}
+                        onChange={(e) => setStuCourseId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                      >
+                        {state.courses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Representante Legal
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={stuGuardian}
+                        onChange={(e) => setStuGuardian(e.target.value)}
+                        placeholder="Nombre del padre/madre"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Parentesco
+                      </label>
+                      <select
+                        value={stuRelation}
+                        onChange={(e) => setStuRelation(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                      >
+                        <option value="Madre">Madre</option>
+                        <option value="Padre">Padre</option>
+                        <option value="Representante">Representante</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Teléfono Móvil
+                      </label>
+                      <input
+                        type="text"
+                        value={stuPhone}
+                        onChange={(e) => setStuPhone(e.target.value)}
+                        placeholder="099 123 4567"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Correo Representante
+                      </label>
+                      <input
+                        type="email"
+                        value={stuEmail}
+                        onChange={(e) => setStuEmail(e.target.value)}
+                        placeholder="familia@correo.ec"
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Parentesco
-                    </label>
-                    <select
-                      value={stuRelation}
-                      onChange={(e) => setStuRelation(e.target.value)}
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
-                    >
-                      <option value="Madre">Madre</option>
-                      <option value="Padre">Padre</option>
-                      <option value="Representante">Representante</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Teléfono Móvil
-                    </label>
-                    <input
-                      type="text"
-                      value={stuPhone}
-                      onChange={(e) => setStuPhone(e.target.value)}
-                      placeholder="099 123 4567"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 pt-1">
                     <button
                       type="submit"
                       className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 whitespace-nowrap"
                     >
-                      Registrar
+                      {editingStudentId ? 'Guardar Cambios' : 'Registrar'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setShowNewStudent(false)}
+                      onClick={resetStudentForm}
                       className="px-3 py-2 text-xs text-slate-600 hover:text-slate-900"
                     >
-                      Cerrar
+                      Cancelar
                     </button>
                   </div>
                 </form>
@@ -448,14 +533,27 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
                               )}
                             </td>
                             <td className="py-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => onOpenMobileForStudent(student.id)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg transition-colors whitespace-nowrap"
-                              >
-                                <Smartphone className="w-3.5 h-3.5" />
-                                <span>Ver como Familia</span>
-                              </button>
+                              <div className="inline-flex items-center gap-1 justify-end">
+                                {canManageDirectory && (
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditStudent(student)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                                    title="Editar datos del estudiante"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    <span>Editar</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenMobileForStudent(student.id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg transition-colors whitespace-nowrap"
+                                >
+                                  <Smartphone className="w-3.5 h-3.5" />
+                                  <span>Ver como Familia</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );

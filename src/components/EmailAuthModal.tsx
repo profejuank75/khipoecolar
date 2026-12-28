@@ -111,10 +111,10 @@ export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose 
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Acceso Nube Institucional
+                Correo Institucional
               </h3>
               <p className="text-[11px] text-slate-500">
-                Sesión segura con correo y clave (sin ventanas de Google)
+                Ingresa con tu correo @andescollege.edu.ec u otro correo autorizado
               </p>
             </div>
           </div>
@@ -346,14 +346,14 @@ export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose 
                 {loading
                   ? 'Procesando...'
                   : mode === 'signin'
-                    ? 'Conectar Nube'
+                    ? 'Ingresar'
                     : mode === 'signup'
                       ? 'Crear y verificar correo'
                       : 'Enviar enlace de recuperación'}
               </button>
 
               <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-                Cada docente solo verifica su correo una vez. Luego Coordinación autoriza su UID para sincronizar horarios, leccionario y notas.
+                Toda la información guardada permanece segura en la institución aunque cierres sesión.
               </p>
             </form>
           )}

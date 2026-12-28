@@ -55,6 +55,11 @@ service cloud.firestore {
         get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
     }
 
+    function isSchoolManager(schoolId) {
+      return isSchoolMember(schoolId) &&
+        get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role in ['coordinador', 'secretaria', 'rector'];
+    }
+
     function canReadSchool(schoolId) {
       return isVerified() && (
         schoolId == request.auth.uid || isAdmin() || isSchoolMember(schoolId)
@@ -601,12 +606,14 @@ service cloud.firestore {
         allow list: if isVerified() && (isOwnerOrAdmin(existing()) || isSchoolMember(schoolId));
         allow create: if isVerified() && isValidId(teacherId) &&
           isValidTeacher(incoming()) &&
-          incoming().ownerId == request.auth.uid &&
-          validCreateTimestamps(incoming()) &&
-          isSchoolOwner(schoolId);
+          (
+            (incoming().ownerId == request.auth.uid && isSchoolOwner(schoolId)) ||
+            (incoming().ownerId == schoolId && isSchoolManager(schoolId))
+          ) &&
+          validCreateTimestamps(incoming());
         allow update: if isVerified() && isValidId(teacherId) &&
           isValidTeacher(incoming()) &&
-          isSchoolOwner(schoolId) &&
+          (isSchoolOwner(schoolId) || isSchoolManager(schoolId)) &&
           validUpdateImmutables() && (
             isAdmin() ||
             incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'title', 'specialty', 'roles', 'tutorCourseId', 'avatarUrl', 'updatedAt'])
@@ -626,10 +633,14 @@ service cloud.firestore {
           isSchoolOwner(schoolId);
         allow update: if isVerified() && isValidId(courseId) &&
           isValidCourse(incoming()) &&
-          isSchoolOwner(schoolId) &&
           validUpdateImmutables() && (
-            isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'level', 'stage', 'parallel', 'tutorName', 'classroom', 'order', 'updatedAt'])
+            (isSchoolOwner(schoolId) && (
+              isAdmin() ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'level', 'stage', 'parallel', 'tutorName', 'classroom', 'order', 'updatedAt'])
+            )) ||
+            (isSchoolManager(schoolId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['tutorName', 'updatedAt'])
+            )
           );
         allow delete: if isVerified() && isValidId(courseId) && isOwnerOrAdmin(existing());
       }
@@ -646,10 +657,14 @@ service cloud.firestore {
           isSchoolOwner(schoolId);
         allow update: if isVerified() && isValidId(subjectId) &&
           isValidSubject(incoming()) &&
-          isSchoolOwner(schoolId) &&
           validUpdateImmutables() && (
-            isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['teacherId', 'teacherName', 'weeklyHours', 'name', 'shortCode', 'accentColor', 'illustrationType', 'updatedAt'])
+            (isSchoolOwner(schoolId) && (
+              isAdmin() ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['teacherId', 'teacherName', 'weeklyHours', 'name', 'shortCode', 'accentColor', 'illustrationType', 'updatedAt'])
+            )) ||
+            (isSchoolManager(schoolId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['teacherName', 'updatedAt'])
+            )
           );
         allow delete: if isVerified() && isValidId(subjectId) && isOwnerOrAdmin(existing());
       }
@@ -661,12 +676,14 @@ service cloud.firestore {
         allow list: if isVerified() && (isOwnerOrAdmin(existing()) || isSchoolMember(schoolId));
         allow create: if isVerified() && isValidId(studentId) &&
           isValidStudent(incoming()) &&
-          incoming().ownerId == request.auth.uid &&
-          validCreateTimestamps(incoming()) &&
-          isSchoolOwner(schoolId);
+          (
+            (incoming().ownerId == request.auth.uid && isSchoolOwner(schoolId)) ||
+            (incoming().ownerId == schoolId && isSchoolManager(schoolId))
+          ) &&
+          validCreateTimestamps(incoming());
         allow update: if isVerified() && isValidId(studentId) &&
           isValidStudent(incoming()) &&
-          isSchoolOwner(schoolId) &&
+          (isSchoolOwner(schoolId) || isSchoolManager(schoolId)) &&
           validUpdateImmutables() && (
             isAdmin() ||
             incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'courseId', 'guardianName', 'guardianRelation', 'guardianPhone', 'guardianEmail', 'avatarUrl', 'updatedAt'])

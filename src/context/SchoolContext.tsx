@@ -278,6 +278,7 @@ interface SchoolContextValue {
   firebaseUser: User | null;
   activeSchoolId: string | null;
   isSchoolMemberView: boolean;
+  canManageDirectory: boolean;
   membershipReady: boolean;
   schoolMembers: SchoolMemberRecord[];
   cloudConnected: boolean;
@@ -684,8 +685,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [activeSchoolId, setActiveSchoolId] = useState<string | null>(null);
   const [isSchoolMemberView, setIsSchoolMemberView] = useState(false);
+  const [memberRole, setMemberRole] = useState<UserRole | null>(null);
   const [membershipReady, setMembershipReady] = useState(false);
   const [schoolMembers, setSchoolMembers] = useState<SchoolMemberRecord[]>([]);
+  const canManageDirectory =
+    !isSchoolMemberView ||
+    memberRole === 'coordinador' ||
+    memberRole === 'secretaria' ||
+    memberRole === 'rector';
+  const canManageDirectoryRef = useRef<boolean>(canManageDirectory);
+  canManageDirectoryRef.current = canManageDirectory;
   const [cloudHasData, setCloudHasData] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(
@@ -780,6 +789,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!firebaseUser || !firebaseUser.emailVerified) {
       setActiveSchoolId(null);
       setIsSchoolMemberView(false);
+      setMemberRole(null);
       setSchoolMembers([]);
       setMembershipReady(true);
       return;
@@ -792,10 +802,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const memSnap = await getDoc(doc(db, 'userMemberships', firebaseUser.uid));
         if (cancelled) return;
         if (memSnap.exists()) {
-          const data = memSnap.data() as { schoolId?: string; active?: boolean };
+          const data = memSnap.data() as { schoolId?: string; active?: boolean; role?: UserRole };
           if (data.active === true && typeof data.schoolId === 'string' && data.schoolId.length > 0 && data.schoolId !== firebaseUser.uid) {
             setActiveSchoolId(data.schoolId);
             setIsSchoolMemberView(true);
+            setMemberRole(data.role ?? 'docente');
             setMembershipReady(true);
             return;
           }
@@ -806,6 +817,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!cancelled) {
         setActiveSchoolId(firebaseUser.uid);
         setIsSchoolMemberView(false);
+        setMemberRole(null);
         setMembershipReady(true);
       }
     })();
@@ -3034,34 +3046,38 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           tutorCourseId: validTutorCourseId,
         };
 
-        writeCloudDoc('teachers', id, {
-          cedula: cleanStr(newT.cedula, 10),
-          fullName: cleanStr(newT.fullName, 120),
-          title: cleanStr(newT.title, 120),
-          specialty: cleanStr(newT.specialty, 160),
-          roles: newT.roles,
-          ...(validTutorCourseId ? { tutorCourseId: normalizeSlotIdPart(validTutorCourseId) } : {}),
-        });
+        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+          writeCloudDoc('teachers', id, {
+            cedula: cleanStr(newT.cedula, 10),
+            fullName: cleanStr(newT.fullName, 120),
+            title: cleanStr(newT.title, 120),
+            specialty: cleanStr(newT.specialty, 160),
+            roles: newT.roles,
+            ...(validTutorCourseId ? { tutorCourseId: normalizeSlotIdPart(validTutorCourseId) } : {}),
+          });
+        }
 
         const nextCourses = validTutorCourseId
           ? prev.courses.map((c) => {
               if (c.id !== validTutorCourseId) return c;
               const updatedCourse = { ...c, tutorName: newT.fullName };
-              writeCloudDoc(
-                'courses',
-                c.id,
-                {
-                  order: updatedCourse.order,
-                  name: cleanStr(updatedCourse.name, 80),
-                  shortName: cleanStr(updatedCourse.shortName, 40),
-                  level: cleanStr(updatedCourse.level, 80),
-                  stage: updatedCourse.stage,
-                  parallel: cleanStr(updatedCourse.parallel, 10),
-                  tutorName: cleanStr(updatedCourse.tutorName, 120),
-                  classroom: cleanStr(updatedCourse.classroom, 80),
-                },
-                true
-              );
+              if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+                writeCloudDoc(
+                  'courses',
+                  c.id,
+                  {
+                    order: updatedCourse.order,
+                    name: cleanStr(updatedCourse.name, 80),
+                    shortName: cleanStr(updatedCourse.shortName, 40),
+                    level: cleanStr(updatedCourse.level, 80),
+                    stage: updatedCourse.stage,
+                    parallel: cleanStr(updatedCourse.parallel, 10),
+                    tutorName: cleanStr(updatedCourse.tutorName, 120),
+                    classroom: cleanStr(updatedCourse.classroom, 80),
+                  },
+                  true
+                );
+              }
               return updatedCourse;
             })
           : prev.courses;
@@ -3073,7 +3089,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       });
     },
-    [commitLocal, writeCloudDoc]
+    [commitLocal, writeCloudDoc, firebaseUser]
   );
 
   const updateTeacher = useCallback(
@@ -3098,7 +3114,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         const nameChanged = existing.fullName !== normalized.fullName;
 
-        if (firebaseUser?.emailVerified && !isMemberViewRef.current) {
+        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
           const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
           const tRef = doc(db, 'schools', uid, 'teachers', normalizeSlotIdPart(normalized.id));
           ensureSchoolRootDoc(uid, prev)
@@ -3474,29 +3490,32 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const id = `stu-${Date.now()}`;
       commitLocal((prev) => {
         const newStu: Student = { ...student, id };
-        writeCloudDoc('students', id, {
-          code: cleanStr(newStu.code, 40),
-          fullName: cleanStr(newStu.fullName, 120),
-          courseId: newStu.courseId,
-          guardianName: cleanStr(newStu.guardianName, 120),
-          guardianRelation: cleanStr(newStu.guardianRelation, 40),
-          guardianPhone: cleanStr(newStu.guardianPhone, 30),
-          guardianEmail: cleanStr(newStu.guardianEmail, 120),
-        });
+        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+          writeCloudDoc('students', id, {
+            code: cleanStr(newStu.code, 40),
+            fullName: cleanStr(newStu.fullName, 120),
+            courseId: newStu.courseId,
+            guardianName: cleanStr(newStu.guardianName, 120),
+            guardianRelation: cleanStr(newStu.guardianRelation, 40),
+            guardianPhone: cleanStr(newStu.guardianPhone, 30),
+            guardianEmail: cleanStr(newStu.guardianEmail, 120),
+          });
+        }
         return { ...prev, students: [...prev.students, newStu] };
       });
     },
-    [commitLocal, writeCloudDoc]
+    [commitLocal, writeCloudDoc, firebaseUser]
   );
 
   const updateStudent = useCallback(
     (student: Student) => {
       commitLocal((prev) => {
-        if (cloudHasData) {
+        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
           writeCloudDoc(
             'students',
             student.id,
             {
+              code: cleanStr(student.code, 40),
               fullName: cleanStr(student.fullName, 120),
               courseId: student.courseId,
               guardianName: cleanStr(student.guardianName, 120),
@@ -3504,7 +3523,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               guardianPhone: cleanStr(student.guardianPhone, 30),
               guardianEmail: cleanStr(student.guardianEmail, 120),
             },
-            false
+            true
           );
         }
         return {
@@ -3513,7 +3532,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       });
     },
-    [commitLocal, writeCloudDoc, cloudHasData]
+    [commitLocal, writeCloudDoc, firebaseUser]
   );
 
   const regenerateCourseSchedule = useCallback(
@@ -5093,6 +5112,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         firebaseUser,
         activeSchoolId,
         isSchoolMemberView,
+        canManageDirectory,
         membershipReady,
         schoolMembers,
         cloudConnected: Boolean(firebaseUser && firebaseUser.emailVerified && activeSchoolId),

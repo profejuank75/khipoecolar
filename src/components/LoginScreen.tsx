@@ -470,7 +470,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               className="w-full py-2.5 px-4 text-xs font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
             >
               <Mail className="w-3.5 h-3.5" />
-              <span>Acceso Nube (Correo y Clave · sin ventana de Google)</span>
+              <span>Ingresar con correo institucional</span>
             </button>
             <div className="flex items-center justify-center gap-2">
               <HelpCircle className="w-4 h-4 text-blue-700" />

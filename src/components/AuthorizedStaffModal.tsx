@@ -184,7 +184,7 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
             </h4>
             {schoolMembers.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-2xl">
-                Aún no hay correos docentes autorizados. Cuando un docente cree y verifique su cuenta desde &ldquo;Acceso Nube (Correo y Clave)&rdquo;, copia su UID aquí.
+                Aún no hay correos docentes autorizados. Cuando un docente cree y verifique su cuenta desde &ldquo;Ingresar con correo institucional&rdquo;, copia su UID aquí.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
