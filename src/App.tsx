@@ -81,6 +81,8 @@ const PlatformWorkspace: React.FC = () => {
     cloudConnected,
     cloudHasData,
     cloudSyncing,
+    pendingSyncCount,
+    localSaveWarning,
     signInGoogle,
     syncInitialDataToFirestore,
     setActivePeriod,
@@ -364,7 +366,13 @@ const PlatformWorkspace: React.FC = () => {
                 cloudHasData ? (
                   <span className="text-xs font-medium text-emerald-700 inline-flex items-center gap-1.5 px-2 py-1">
                     <Cloud className="w-3.5 h-3.5" />
-                    <span>Datos en Nube Sincronizados</span>
+                    <span>
+                      {cloudSyncing
+                        ? 'Sincronizando...'
+                        : pendingSyncCount > 0
+                          ? `Guardando (${pendingSyncCount} pend.)`
+                          : 'Guardado automático en Nube'}
+                    </span>
                   </span>
                 ) : (
                   <button
@@ -385,12 +393,21 @@ const PlatformWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => signInGoogle().catch(() => {})}
-                  title="Sincronización exclusiva del administrador en su equipo de confianza"
+                  title="Conecta la cuenta Google del administrador una vez para activar guardado automático"
                   className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Cloud className="w-3.5 h-3.5" />
-                  <span>Nube (Solo Admin)</span>
+                  <span>
+                    {pendingSyncCount > 0
+                      ? `Conectar Nube (${pendingSyncCount} pend.)`
+                      : 'Conectar Nube (Auto-guardado)'}
+                  </span>
                 </button>
+              )}
+              {localSaveWarning && (
+                <span className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                  {localSaveWarning}
+                </span>
               )}
 
               <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">

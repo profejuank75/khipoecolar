@@ -5,6 +5,7 @@ import {
   BookPlus,
   Calendar,
   CheckCircle2,
+  Cloud,
   Download,
   FileSpreadsheet,
   GraduationCap,
@@ -182,6 +183,9 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     clearSchedule,
     cloudConnected,
     cloudSyncing,
+    pendingSyncCount,
+    localSaveWarning,
+    signInGoogle,
     refreshTeachersFromCloud,
     importBackupState,
   } = useSchool();
@@ -190,6 +194,7 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
   const [teacherFilter, setTeacherFilter] = useState<string>('all');
   const [teacherSearch, setTeacherSearch] = useState<string>('');
   const [reloadingCloud, setReloadingCloud] = useState<boolean>(false);
+  const [connectingCloud, setConnectingCloud] = useState<boolean>(false);
 
   // Panels visibility
   const [showTeacherForm, setShowTeacherForm] = useState(false);
@@ -456,6 +461,23 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
       showFeedback(describeAuthError(err), 'error');
     } finally {
       setReloadingCloud(false);
+    }
+  };
+
+  const handleConnectCloudAutoSave = async () => {
+    setConnectingCloud(true);
+    try {
+      await signInGoogle();
+      showFeedback('Nube conectada. Guardado automático activo.');
+      try {
+        await refreshTeachersFromCloud();
+      } catch {
+        // Subscription listener will synchronize automatically.
+      }
+    } catch (err) {
+      showFeedback(describeAuthError(err), 'error');
+    } finally {
+      setConnectingCloud(false);
     }
   };
 
@@ -1505,20 +1527,38 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
             </button>
             <button
               type="button"
-              disabled={reloadingCloud || cloudSyncing}
-              onClick={handleReloadTeachersFromCloud}
+              disabled={reloadingCloud || cloudSyncing || connectingCloud}
+              onClick={cloudConnected ? handleReloadTeachersFromCloud : handleConnectCloudAutoSave}
               className={`px-3 py-1.5 text-xs font-medium rounded-lg disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap border ${
                 cloudConnected
-                  ? 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100'
-                  : 'hidden sm:inline-flex text-slate-600 bg-slate-50 border-slate-200 hover:bg-slate-100'
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                  : 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100'
               }`}
-              title="Solo para el dispositivo principal del administrador"
+              title={
+                cloudConnected
+                  ? 'Auto-guardado activo en la nube. Clic para recargar.'
+                  : 'Conecta la cuenta Google del administrador una vez para activar guardado automático'
+              }
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${reloadingCloud || cloudSyncing ? 'animate-spin' : ''}`}
-              />
+              {cloudConnected ? (
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${reloadingCloud || cloudSyncing ? 'animate-spin' : ''}`}
+                />
+              ) : (
+                <Cloud
+                  className={`w-3.5 h-3.5 ${connectingCloud ? 'animate-pulse' : ''}`}
+                />
+              )}
               <span>
-                {cloudConnected ? 'Recargar Nube (Admin)' : 'Nube (Solo Admin)'}
+                {cloudConnected
+                  ? cloudSyncing
+                    ? 'Sincronizando...'
+                    : 'Auto-guardado en nube activo'
+                  : connectingCloud
+                    ? 'Conectando...'
+                    : pendingSyncCount > 0
+                      ? `Conectar Nube (${pendingSyncCount} pend.)`
+                      : 'Conectar Nube (Auto-guardado)'}
               </span>
             </button>
             {teacherFilter !== 'all' && (
@@ -1533,25 +1573,54 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
           </div>
         </div>
 
-        {!cloudConnected && state.teachers.length <= 2 && (
+        {localSaveWarning && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>{localSaveWarning}</span>
+          </div>
+        )}
+
+        {!cloudConnected && (state.teachers.length <= 2 || pendingSyncCount > 0) && (
           <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 text-xs text-slate-800">
               <AlertCircle className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
               <span>
-                Por seguridad, no se requiere iniciar sesión con la cuenta Google del administrador
-                en cada celular. Importa un archivo de respaldo (<strong>.json</strong>) con toda la
-                institución o tu <strong>CSV de docentes</strong> para trabajar sin riesgo en este
-                dispositivo.
+                {pendingSyncCount > 0 ? (
+                  <>
+                    Tienes <strong>{pendingSyncCount} cambio(s) guardado(s) localmente</strong>{' '}
+                    pendiente(s) de subir. Conecta la cuenta Google del administrador una vez en
+                    este equipo para activar el <strong>guardado automático</strong> y cargar a
+                    todos los docentes y horarios desde la nube.
+                  </>
+                ) : (
+                  <>
+                    Para cargar a <strong>todos los docentes, horarios y cambios guardados</strong>{' '}
+                    de forma automática en este equipo, conecta la cuenta Google del administrador
+                    una sola vez. No necesitas subir archivos <strong>.json</strong> manualmente.
+                  </>
+                )}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                disabled={connectingCloud}
+                onClick={handleConnectCloudAutoSave}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>
+                  {connectingCloud ? 'Conectando...' : 'Conectar Nube (Auto-guardado)'}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => backupFileInputRef.current?.click()}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                title="Respaldo manual opcional"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Importar Respaldo (.json)</span>
+                <span>Respaldo (.json)</span>
               </button>
               <button
                 type="button"

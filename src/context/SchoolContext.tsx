@@ -61,6 +61,46 @@ import {
 
 const STORAGE_KEY = 'khipuescolar_state_v4';
 const BROADCAST_CHANNEL_NAME = 'khipuescolar_realtime_sync_v4';
+const PENDING_SYNC_STORAGE_KEY = 'khipuescolar_pending_sync_v1';
+
+interface PendingSyncOp {
+  op: 'upsert' | 'delete';
+  subName: string;
+  docId: string;
+  data?: Record<string, unknown>;
+  isCreate?: boolean;
+  ts: number;
+}
+
+function loadPendingSyncQueue(): PendingSyncOp[] {
+  try {
+    const raw = localStorage.getItem(PENDING_SYNC_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PendingSyncOp =>
+        Boolean(item) &&
+        (item.op === 'upsert' || item.op === 'delete') &&
+        typeof item.subName === 'string' &&
+        typeof item.docId === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function savePendingSyncQueue(queue: PendingSyncOp[]): void {
+  try {
+    if (queue.length === 0) {
+      localStorage.removeItem(PENDING_SYNC_STORAGE_KEY);
+    } else {
+      localStorage.setItem(PENDING_SYNC_STORAGE_KEY, JSON.stringify(queue));
+    }
+  } catch {
+    // ignore storage quota errors on queue
+  }
+}
 
 function cleanStr(val: string | undefined, maxLen: number, fallback = ''): string {
   const s = (val ?? fallback).trim();
@@ -229,6 +269,8 @@ interface SchoolContextValue {
   cloudConnected: boolean;
   cloudHasData: boolean;
   cloudSyncing: boolean;
+  pendingSyncCount: number;
+  localSaveWarning: string | null;
   signInGoogle: () => Promise<User>;
   signOutGoogle: () => Promise<void>;
   syncInitialDataToFirestore: () => Promise<void>;
@@ -618,21 +660,63 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [cloudHasData, setCloudHasData] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(
+    () => loadPendingSyncQueue().length
+  );
+  const [localSaveWarning, setLocalSaveWarning] = useState<string | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  const persistLocalAndBroadcast = useCallback((next: SchoolState) => {
+  const pendingSyncOpsRef = useRef<PendingSyncOp[]>(loadPendingSyncQueue());
+  const pendingLocalWritesRef = useRef<Map<string, number>>(new Map());
+  const flushingQueueRef = useRef<boolean>(false);
+
+  const saveLocalSnapshot = useCallback((next: SchoolState) => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore quota errors
+      setLocalSaveWarning(null);
+    } catch (err) {
+      console.warn('No se pudo guardar localmente el estado:', err);
+      setLocalSaveWarning(
+        'El almacenamiento local del navegador está lleno. Conecta la nube para resguardar todos tus datos automáticamente.'
+      );
     }
-    setLastSyncAt(new Date().toISOString());
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
-      channel.postMessage({ type: 'STATE_SYNC', payload: next });
-      channel.close();
+  }, []);
+
+  const persistLocalAndBroadcast = useCallback(
+    (next: SchoolState) => {
+      saveLocalSnapshot(next);
+      setLastSyncAt(new Date().toISOString());
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+        channel.postMessage({ type: 'STATE_SYNC', payload: next });
+        channel.close();
+      }
+    },
+    [saveLocalSnapshot]
+  );
+
+  const enqueuePendingOp = useCallback((op: PendingSyncOp) => {
+    const key = `${op.subName}:${op.docId}`;
+    const filtered = pendingSyncOpsRef.current.filter(
+      (item) => `${item.subName}:${item.docId}` !== key
+    );
+    const nextQueue = [...filtered, op];
+    pendingSyncOpsRef.current = nextQueue;
+    savePendingSyncQueue(nextQueue);
+    setPendingSyncCount(nextQueue.length);
+  }, []);
+
+  const removePendingOp = useCallback((subName: string, docId: string) => {
+    const key = `${subName}:${docId}`;
+    const nextQueue = pendingSyncOpsRef.current.filter(
+      (item) => `${item.subName}:${item.docId}` !== key
+    );
+    if (nextQueue.length !== pendingSyncOpsRef.current.length) {
+      pendingSyncOpsRef.current = nextQueue;
+      savePendingSyncQueue(nextQueue);
+      setPendingSyncCount(nextQueue.length);
     }
   }, []);
 
@@ -659,6 +743,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const rootDocInitPromisesRef = useRef<Record<string, Promise<void> | undefined>>({});
   const deletedSubjectIdsRef = useRef<Set<string>>(new Set());
+  const deletedSlotIdsRef = useRef<Set<string>>(new Set());
   const clearScheduleGuardUntilRef = useRef<number>(0);
 
   // Ensure root school doc exists before writing subcollections (deduplicated against concurrent writes)
@@ -840,43 +925,77 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       unsubs.push(unsub);
     };
 
+    const isProtectedLocal = (subName: string, id: string): boolean => {
+      const safeId = normalizeSlotIdPart(id);
+      const key = `${subName}:${safeId}`;
+      const ts = pendingLocalWritesRef.current.get(key);
+      if (ts && Date.now() - ts < 20000) return true;
+      return pendingSyncOpsRef.current.some(
+        (op) => op.subName === subName && op.docId === safeId
+      );
+    };
+
+    const mergeByKey = <T,>(
+      subName: string,
+      cloudItems: T[],
+      prevItems: T[],
+      getKey: (item: T) => string,
+      deletedSet?: Set<string>
+    ): T[] => {
+      const cloudMap = new Map<string, T>();
+      for (const item of cloudItems) {
+        const key = getKey(item);
+        if (deletedSet?.has(key)) continue;
+        cloudMap.set(key, item);
+      }
+      const prevMap = new Map<string, T>();
+      for (const item of prevItems) {
+        prevMap.set(getKey(item), item);
+      }
+      // Keep protected local edits (in-flight or queued) over stale cloud copies
+      for (const [key, localItem] of prevMap.entries()) {
+        if (deletedSet?.has(key)) continue;
+        if (!cloudMap.has(key) || isProtectedLocal(subName, key)) {
+          cloudMap.set(key, localItem);
+        }
+      }
+      return Array.from(cloudMap.values());
+    };
+
+    const mergeById = <T extends { id: string }>(
+      subName: string,
+      cloudItems: T[],
+      prevItems: T[],
+      deletedSet?: Set<string>
+    ): T[] => mergeByKey(subName, cloudItems, prevItems, (item) => item.id, deletedSet);
+
     subscribeSubcollection<Course>('courses', 100, (items) => {
       setState((prev) => {
-        const cloudIds = new Set(items.map((c) => c.id));
-        const localOnly = prev.courses.filter((c) => !cloudIds.has(c.id));
-        const merged = [...items, ...localOnly].sort((a, b) => a.order - b.order);
+        const merged = mergeById('courses', items, prev.courses).sort(
+          (a, b) => a.order - b.order
+        );
         const next = { ...prev, courses: merged };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore quota errors
-        }
+        saveLocalSnapshot(next);
         return next;
       });
     });
 
     subscribeSubcollection<Subject>('subjects', 350, (items) => {
       setState((prev) => {
-        const cloudIds = new Set(items.map((s) => s.id));
-        const localOnly = prev.subjects.filter(
-          (s) => !cloudIds.has(s.id) && !deletedSubjectIdsRef.current.has(s.id)
+        const merged = mergeById(
+          'subjects',
+          items,
+          prev.subjects,
+          deletedSubjectIdsRef.current
         );
-        const merged = [...items, ...localOnly];
         const next = { ...prev, subjects: merged };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore quota errors
-        }
+        saveLocalSnapshot(next);
         return next;
       });
     });
 
     subscribeSubcollection<TeacherProfile>('teachers', 200, (items) => {
       setState((prev) => {
-        // Reattach local password defaulting to cedula if omitted from cloud doc,
-        // preserve locally added/CSV-imported teachers not yet synced to cloud,
-        // and keep mandatory seed staff (e.g. secretary 0604834788) available.
         const cloudWithPasswords = items.map((t) => ({
           ...t,
           cedula: (t.cedula ?? '').trim(),
@@ -890,46 +1009,88 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const cleanCedula = (t.cedula ?? '').trim();
           return !cloudIds.has(t.id) && (!cleanCedula || !cloudCedulas.has(cleanCedula));
         });
+        const mergedRaw = cloudWithPasswords.map((ct) => {
+          if (isProtectedLocal('teachers', ct.id)) {
+            const localMatch = prev.teachers.find((lt) => lt.id === ct.id);
+            if (localMatch) return localMatch;
+          }
+          return ct;
+        });
         const { teachers: merged } = mergeMandatoryTeachers([
-          ...cloudWithPasswords,
+          ...mergedRaw,
           ...localOnly,
         ]);
         const next = { ...prev, teachers: merged };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore quota errors
-        }
+        saveLocalSnapshot(next);
         return next;
       });
     });
 
     subscribeSubcollection<Student>('students', 200, (items) => {
-      setState((prev) => ({ ...prev, students: items }));
+      setState((prev) => {
+        const merged = mergeById('students', items, prev.students);
+        const next = { ...prev, students: merged };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     subscribeSubcollection<ScheduleSlot>('scheduleSlots', 1000, (items) => {
       if (Date.now() < clearScheduleGuardUntilRef.current) return;
-      setState((prev) => ({ ...prev, schedule: items }));
+      setState((prev) => {
+        const merged = mergeById(
+          'scheduleSlots',
+          items,
+          prev.schedule,
+          deletedSlotIdsRef.current
+        );
+        const next = { ...prev, schedule: merged };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     subscribeSubcollection<Activity>('activities', 200, (items) => {
-      setState((prev) => ({ ...prev, activities: items }));
+      setState((prev) => {
+        const merged = mergeById('activities', items, prev.activities);
+        const next = { ...prev, activities: merged };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     subscribeSubcollection<GradeEntry>('grades', 400, (items) => {
-      setState((prev) => ({ ...prev, grades: items }));
+      setState((prev) => {
+        const merged = mergeByKey(
+          'grades',
+          items,
+          prev.grades,
+          (g) => `${g.studentId}_${g.activityId}`
+        );
+        const next = { ...prev, grades: merged };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     subscribeSubcollection<AttendanceRecord>('attendance', 300, (items) => {
-      setState((prev) => ({ ...prev, attendance: items }));
+      setState((prev) => {
+        const merged = mergeById('attendance', items, prev.attendance);
+        const next = { ...prev, attendance: merged };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     subscribeSubcollection<RealtimeEvent>('realtimeEvents', 35, (items) => {
-      const sorted = [...items].sort((a, b) =>
-        (b.timestamp ?? '').localeCompare(a.timestamp ?? '')
-      );
-      setState((prev) => ({ ...prev, realtimeEvents: sorted }));
+      setState((prev) => {
+        const sorted = mergeById('realtimeEvents', items, prev.realtimeEvents)
+          .sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''))
+          .slice(0, 35);
+        const next = { ...prev, realtimeEvents: sorted };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     subscribeSubcollection<EarlyAlertCase>('earlyAlerts', 200, (items) => {
@@ -946,16 +1107,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt,
         };
       });
-      const sorted = [...normalized].sort((a, b) =>
-        (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
-      );
-      setState((prev) => ({ ...prev, earlyAlerts: sorted }));
+      setState((prev) => {
+        const sorted = mergeById('earlyAlerts', normalized, prev.earlyAlerts).sort((a, b) =>
+          (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+        );
+        const next = { ...prev, earlyAlerts: sorted };
+        saveLocalSnapshot(next);
+        return next;
+      });
     });
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, firebaseUser, persistLocalAndBroadcast]);
+  }, [authReady, firebaseUser, persistLocalAndBroadcast, saveLocalSnapshot]);
 
   // One-time safe cloud backfill (outside onSnapshot) for secretary account & Andes College name migration
   const migrationRanRef = useRef<string | null>(null);
@@ -1635,12 +1800,29 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [firebaseUser, commitLocal, ensureSchoolRootDoc]);
 
-  // Helper to write a single doc to Firestore if signed in (safe upsert preserving createdAt/ownerId)
+  // Helper to write a single doc to Firestore if signed in (safe upsert + persistent offline queue)
   const writeCloudDoc = useCallback(
     async (subName: string, docId: string, data: Record<string, unknown>, isCreate = true) => {
-      if (!firebaseUser || !firebaseUser.emailVerified) return;
-      const uid = firebaseUser.uid;
       const safeDocId = normalizeSlotIdPart(docId);
+      const localKey = `${subName}:${safeDocId}`;
+      pendingLocalWritesRef.current.set(localKey, Date.now());
+      if (subName === 'scheduleSlots') {
+        deletedSlotIdsRef.current.delete(safeDocId);
+      }
+
+      if (!firebaseUser || !firebaseUser.emailVerified) {
+        enqueuePendingOp({
+          op: 'upsert',
+          subName,
+          docId: safeDocId,
+          data,
+          isCreate,
+          ts: Date.now(),
+        });
+        return;
+      }
+
+      const uid = firebaseUser.uid;
       const path = `schools/${uid}/${subName}/${safeDocId}`;
       try {
         await ensureSchoolRootDoc(uid, stateRef.current);
@@ -1659,12 +1841,88 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             updatedAt: serverTimestamp(),
           });
         }
+        removePendingOp(subName, safeDocId);
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+          msg.includes('offline') ||
+          msg.includes('unavailable') ||
+          msg.includes('network')
+        ) {
+          enqueuePendingOp({
+            op: 'upsert',
+            subName,
+            docId: safeDocId,
+            data,
+            isCreate,
+            ts: Date.now(),
+          });
+          return;
+        }
         handleFirestoreError(err, isCreate ? OperationType.CREATE : OperationType.UPDATE, path);
       }
     },
-    [firebaseUser, ensureSchoolRootDoc]
+    [firebaseUser, ensureSchoolRootDoc, enqueuePendingOp, removePendingOp]
   );
+
+  // Automatically flush queued local changes to Firestore whenever Admin is connected & online
+  const flushPendingSyncQueue = useCallback(async () => {
+    if (
+      flushingQueueRef.current ||
+      !firebaseUser ||
+      !firebaseUser.emailVerified ||
+      pendingSyncOpsRef.current.length === 0
+    ) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    flushingQueueRef.current = true;
+    const uid = firebaseUser.uid;
+    try {
+      await ensureSchoolRootDoc(uid, stateRef.current);
+      const snapshotOps = [...pendingSyncOpsRef.current];
+      for (const op of snapshotOps) {
+        try {
+          const ref = doc(db, 'schools', uid, op.subName, op.docId);
+          if (op.op === 'delete') {
+            await deleteDoc(ref);
+          } else if (op.data) {
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+              await updateDoc(ref, {
+                ...op.data,
+                updatedAt: serverTimestamp(),
+              });
+            } else if (op.isCreate !== false) {
+              await setDoc(ref, {
+                ...op.data,
+                ownerId: uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          removePendingOp(op.subName, op.docId);
+        } catch (err) {
+          console.warn('No se pudo sincronizar operación pendiente:', op.subName, op.docId, err);
+        }
+      }
+    } finally {
+      flushingQueueRef.current = false;
+    }
+  }, [firebaseUser, ensureSchoolRootDoc, removePendingOp]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser?.emailVerified) return;
+    flushPendingSyncQueue();
+    const onOnline = () => {
+      flushPendingSyncQueue();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [authReady, firebaseUser, flushPendingSyncQueue]);
 
   const pushEvent = (
     prev: SchoolState,
@@ -1823,16 +2081,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const assignSubjectTeacher = useCallback(
     (subjectId: string, teacherId: string, weeklyHours?: number) => {
+      const cloudOps: Array<{
+        subName: string;
+        docId: string;
+        data: Record<string, unknown>;
+      }> = [];
+
       commitLocal((prev) => {
         const teacher = prev.teachers.find((t) => t.id === teacherId);
         const targetSub = prev.subjects.find((s) => s.id === subjectId);
         if (!teacher || !targetSub) return prev;
-        const safeHours = Math.max(1, Math.min(20, Math.round(weeklyHours ?? targetSub.weeklyHours)));
+        const safeHours = Math.max(
+          1,
+          Math.min(20, Math.round(weeklyHours ?? targetSub.weeklyHours))
+        );
 
-        writeCloudDoc(
-          'subjects',
-          subjectId,
-          {
+        cloudOps.push({
+          subName: 'subjects',
+          docId: subjectId,
+          data: {
             courseId: targetSub.courseId,
             name: cleanStr(targetSub.name, 100),
             shortCode: cleanStr(targetSub.shortCode, 10),
@@ -1842,16 +2109,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             accentColor: cleanStr(targetSub.accentColor, 24, '#1d4ed8'),
             illustrationType: targetSub.illustrationType,
           },
-          true
-        );
+        });
 
         const nextSchedule = prev.schedule.map((slot) => {
           if (slot.subjectId !== subjectId) return slot;
           const updatedSlot = { ...slot, teacherName: teacher.fullName };
-          writeCloudDoc(
-            'scheduleSlots',
-            slot.id,
-            {
+          cloudOps.push({
+            subName: 'scheduleSlots',
+            docId: slot.id,
+            data: {
               courseId: updatedSlot.courseId,
               day: updatedSlot.day,
               blockIndex: updatedSlot.blockIndex,
@@ -1859,8 +2125,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               teacherName: cleanStr(teacher.fullName, 120),
               room: cleanStr(updatedSlot.room, 80),
             },
-            true
-          );
+          });
           return updatedSlot;
         });
 
@@ -1879,6 +2144,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           schedule: nextSchedule,
         };
       });
+
+      for (const op of cloudOps) {
+        writeCloudDoc(op.subName, op.docId, op.data, true);
+      }
     },
     [commitLocal, writeCloudDoc]
   );
@@ -1889,103 +2158,114 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       assignments: Array<{ subjectId: string; weeklyHours: number }>,
       newSubject?: Omit<Subject, 'id' | 'teacherId' | 'teacherName'>
     ) => {
+      const prev = stateRef.current;
+      const teacher = prev.teachers.find((t) => t.id === teacherId);
+      if (!teacher) return { updatedCount: 0, createdSubjectId: undefined };
+
+      const updatesMap = new Map(
+        assignments.map((a) => [
+          a.subjectId,
+          Math.max(1, Math.min(20, Math.round(a.weeklyHours))),
+        ])
+      );
+
       let updatedCount = 0;
       let createdSubjectId: string | undefined;
+      const affectedSubjectIds = new Set<string>();
+      const cloudOps: Array<{
+        subName: string;
+        docId: string;
+        data: Record<string, unknown>;
+      }> = [];
 
-      commitLocal((prev) => {
-        const teacher = prev.teachers.find((t) => t.id === teacherId);
-        if (!teacher) return prev;
+      const nextSubjects = prev.subjects.map((sub) => {
+        if (!updatesMap.has(sub.id)) return sub;
+        const nextHours = updatesMap.get(sub.id) ?? sub.weeklyHours;
+        const changed =
+          sub.teacherId !== teacher.id ||
+          sub.weeklyHours !== nextHours ||
+          sub.teacherName !== teacher.fullName;
+        if (!changed) return sub;
 
-        const updatesMap = new Map(
-          assignments.map((a) => [a.subjectId, Math.max(1, Math.min(20, Math.round(a.weeklyHours)))])
-        );
-
-        const affectedSubjectIds = new Set<string>();
-        const nextSubjects = prev.subjects.map((sub) => {
-          if (!updatesMap.has(sub.id)) return sub;
-          const nextHours = updatesMap.get(sub.id) ?? sub.weeklyHours;
-          const changed = sub.teacherId !== teacher.id || sub.weeklyHours !== nextHours || sub.teacherName !== teacher.fullName;
-          if (!changed) return sub;
-
-          updatedCount += 1;
-          affectedSubjectIds.add(sub.id);
-          writeCloudDoc(
-            'subjects',
-            sub.id,
-            {
-              courseId: sub.courseId,
-              name: cleanStr(sub.name, 100),
-              shortCode: cleanStr(sub.shortCode, 10),
-              teacherId: teacher.id,
-              teacherName: cleanStr(teacher.fullName, 120),
-              weeklyHours: nextHours,
-              accentColor: cleanStr(sub.accentColor, 24, '#1d4ed8'),
-              illustrationType: sub.illustrationType,
-            },
-            true
-          );
-          return {
-            ...sub,
+        updatedCount += 1;
+        affectedSubjectIds.add(sub.id);
+        cloudOps.push({
+          subName: 'subjects',
+          docId: sub.id,
+          data: {
+            courseId: sub.courseId,
+            name: cleanStr(sub.name, 100),
+            shortCode: cleanStr(sub.shortCode, 10),
             teacherId: teacher.id,
-            teacherName: teacher.fullName,
+            teacherName: cleanStr(teacher.fullName, 120),
             weeklyHours: nextHours,
-          };
+            accentColor: cleanStr(sub.accentColor, 24, '#1d4ed8'),
+            illustrationType: sub.illustrationType,
+          },
         });
-
-        if (newSubject && newSubject.name.trim()) {
-          const newId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          createdSubjectId = newId;
-          const created: Subject = {
-            ...newSubject,
-            id: newId,
-            teacherId: teacher.id,
-            teacherName: teacher.fullName,
-            weeklyHours: Math.max(1, Math.min(20, Math.round(newSubject.weeklyHours || 2))),
-          };
-          nextSubjects.push(created);
-          updatedCount += 1;
-          writeCloudDoc(
-            'subjects',
-            newId,
-            {
-              courseId: created.courseId,
-              name: cleanStr(created.name, 100),
-              shortCode: cleanStr(created.shortCode, 10),
-              teacherId: created.teacherId,
-              teacherName: cleanStr(created.teacherName, 120),
-              weeklyHours: created.weeklyHours,
-              accentColor: cleanStr(created.accentColor, 24, '#1d4ed8'),
-              illustrationType: created.illustrationType,
-            },
-            true
-          );
-        }
-
-        const nextSchedule = prev.schedule.map((slot) => {
-          if (!affectedSubjectIds.has(slot.subjectId)) return slot;
-          const updatedSlot = { ...slot, teacherName: teacher.fullName };
-          writeCloudDoc(
-            'scheduleSlots',
-            slot.id,
-            {
-              courseId: updatedSlot.courseId,
-              day: updatedSlot.day,
-              blockIndex: updatedSlot.blockIndex,
-              subjectId: updatedSlot.subjectId,
-              teacherName: cleanStr(teacher.fullName, 120),
-              room: cleanStr(updatedSlot.room, 80),
-            },
-            true
-          );
-          return updatedSlot;
-        });
-
         return {
-          ...prev,
-          subjects: nextSubjects,
-          schedule: nextSchedule,
+          ...sub,
+          teacherId: teacher.id,
+          teacherName: teacher.fullName,
+          weeklyHours: nextHours,
         };
       });
+
+      if (newSubject && newSubject.name.trim()) {
+        const newId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        createdSubjectId = newId;
+        const created: Subject = {
+          ...newSubject,
+          id: newId,
+          teacherId: teacher.id,
+          teacherName: teacher.fullName,
+          weeklyHours: Math.max(1, Math.min(20, Math.round(newSubject.weeklyHours || 2))),
+        };
+        nextSubjects.push(created);
+        updatedCount += 1;
+        cloudOps.push({
+          subName: 'subjects',
+          docId: newId,
+          data: {
+            courseId: created.courseId,
+            name: cleanStr(created.name, 100),
+            shortCode: cleanStr(created.shortCode, 10),
+            teacherId: created.teacherId,
+            teacherName: cleanStr(created.teacherName, 120),
+            weeklyHours: created.weeklyHours,
+            accentColor: cleanStr(created.accentColor, 24, '#1d4ed8'),
+            illustrationType: created.illustrationType,
+          },
+        });
+      }
+
+      const nextSchedule = prev.schedule.map((slot) => {
+        if (!affectedSubjectIds.has(slot.subjectId)) return slot;
+        const updatedSlot = { ...slot, teacherName: teacher.fullName };
+        cloudOps.push({
+          subName: 'scheduleSlots',
+          docId: slot.id,
+          data: {
+            courseId: updatedSlot.courseId,
+            day: updatedSlot.day,
+            blockIndex: updatedSlot.blockIndex,
+            subjectId: updatedSlot.subjectId,
+            teacherName: cleanStr(teacher.fullName, 120),
+            room: cleanStr(updatedSlot.room, 80),
+          },
+        });
+        return updatedSlot;
+      });
+
+      commitLocal((curr) => ({
+        ...curr,
+        subjects: nextSubjects,
+        schedule: nextSchedule,
+      }));
+
+      for (const op of cloudOps) {
+        writeCloudDoc(op.subName, op.docId, op.data, true);
+      }
 
       return { updatedCount, createdSubjectId };
     },
@@ -1994,20 +2274,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const removeSubjectAssignment = useCallback(
     (subjectId: string) => {
+      const safeSubId = normalizeSlotIdPart(subjectId);
       deletedSubjectIdsRef.current.add(subjectId);
-      let removedSlots: ScheduleSlot[] = [];
-      commitLocal((prev) => {
-        removedSlots = prev.schedule.filter((slot) => slot.subjectId === subjectId);
-        return {
-          ...prev,
-          subjects: prev.subjects.filter((s) => s.id !== subjectId),
-          schedule: prev.schedule.filter((slot) => slot.subjectId !== subjectId),
-        };
-      });
+      deletedSubjectIdsRef.current.add(safeSubId);
+      const removedSlots = stateRef.current.schedule.filter(
+        (slot) => slot.subjectId === subjectId
+      );
+      for (const slot of removedSlots) {
+        deletedSlotIdsRef.current.add(normalizeSlotIdPart(slot.id));
+      }
+
+      commitLocal((prev) => ({
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== subjectId),
+        schedule: prev.schedule.filter((slot) => slot.subjectId !== subjectId),
+      }));
 
       if (firebaseUser?.emailVerified) {
         const uid = firebaseUser.uid;
-        deleteDoc(doc(db, 'schools', uid, 'subjects', normalizeSlotIdPart(subjectId))).catch((err) =>
+        deleteDoc(doc(db, 'schools', uid, 'subjects', safeSubId)).catch((err) =>
           handleFirestoreError(err, OperationType.DELETE, `schools/${uid}/subjects/${subjectId}`)
         );
         for (const slot of removedSlots) {
@@ -2020,9 +2305,24 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               )
           );
         }
+      } else {
+        enqueuePendingOp({
+          op: 'delete',
+          subName: 'subjects',
+          docId: safeSubId,
+          ts: Date.now(),
+        });
+        for (const slot of removedSlots) {
+          enqueuePendingOp({
+            op: 'delete',
+            subName: 'scheduleSlots',
+            docId: normalizeSlotIdPart(slot.id),
+            ts: Date.now(),
+          });
+        }
       }
     },
-    [commitLocal, firebaseUser]
+    [commitLocal, firebaseUser, enqueuePendingOp]
   );
 
   const addTeacher = useCallback(
@@ -2849,39 +3149,50 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateScheduleSlot = useCallback(
     (courseId: string, day: DayOfWeek, blockIndex: number, subjectId: string | null) => {
-      commitLocal((prev) => {
-        const slotId = `slot-${normalizeSlotIdPart(courseId)}-${normalizeSlotIdPart(day)}-${blockIndex}`;
-        const filtered = prev.schedule.filter(
+      const slotId = `slot-${normalizeSlotIdPart(courseId)}-${normalizeSlotIdPart(day)}-${blockIndex}`;
+      if (!subjectId) {
+        deletedSlotIdsRef.current.add(slotId);
+        commitLocal((prev) => ({
+          ...prev,
+          schedule: prev.schedule.filter(
+            (s) => !(s.courseId === courseId && s.day === day && s.blockIndex === blockIndex)
+          ),
+        }));
+        if (firebaseUser?.emailVerified) {
+          const uid = firebaseUser.uid;
+          deleteDoc(doc(db, 'schools', uid, 'scheduleSlots', slotId)).catch(() => {});
+        } else {
+          enqueuePendingOp({
+            op: 'delete',
+            subName: 'scheduleSlots',
+            docId: slotId,
+            ts: Date.now(),
+          });
+        }
+        return;
+      }
+
+      const prev = stateRef.current;
+      const subject = prev.subjects.find((s) => s.id === subjectId);
+      const course = prev.courses.find((c) => c.id === courseId);
+      if (!subject || !course) return;
+
+      deletedSlotIdsRef.current.delete(slotId);
+      const newSlot: ScheduleSlot = {
+        id: slotId,
+        courseId,
+        day,
+        blockIndex,
+        subjectId: subject.id,
+        teacherName: subject.teacherName,
+        room: course.classroom,
+      };
+
+      commitLocal((curr) => {
+        const filtered = curr.schedule.filter(
           (s) => !(s.courseId === courseId && s.day === day && s.blockIndex === blockIndex)
         );
-        if (!subjectId) {
-          if (firebaseUser?.emailVerified) {
-            const uid = firebaseUser.uid;
-            deleteDoc(doc(db, 'schools', uid, 'scheduleSlots', slotId)).catch(() => {});
-          }
-          return { ...prev, schedule: filtered };
-        }
-        const subject = prev.subjects.find((s) => s.id === subjectId);
-        const course = prev.courses.find((c) => c.id === courseId);
-        if (!subject || !course) return prev;
-        const newSlot: ScheduleSlot = {
-          id: slotId,
-          courseId,
-          day,
-          blockIndex,
-          subjectId: subject.id,
-          teacherName: subject.teacherName,
-          room: course.classroom,
-        };
-        writeCloudDoc('scheduleSlots', slotId, {
-          courseId,
-          day,
-          blockIndex,
-          subjectId: subject.id,
-          teacherName: cleanStr(subject.teacherName, 120),
-          room: cleanStr(course.classroom, 80),
-        });
-        const { events } = pushEvent(prev, {
+        const { events } = pushEvent(curr, {
           targetStudentId: 'all',
           courseId,
           category: 'horario',
@@ -2889,13 +3200,22 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           detail: `${day} · ${subject.name} con ${subject.teacherName}.`,
         });
         return {
-          ...prev,
+          ...curr,
           schedule: [...filtered, newSlot],
           realtimeEvents: events,
         };
       });
+
+      writeCloudDoc('scheduleSlots', slotId, {
+        courseId,
+        day,
+        blockIndex,
+        subjectId: subject.id,
+        teacherName: cleanStr(subject.teacherName, 120),
+        room: cleanStr(course.classroom, 80),
+      });
     },
-    [commitLocal, firebaseUser, writeCloudDoc]
+    [commitLocal, firebaseUser, writeCloudDoc, enqueuePendingOp]
   );
 
   const createActivity = useCallback(
@@ -3955,6 +4275,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : [];
 
       deletedSubjectIdsRef.current.clear();
+      deletedSlotIdsRef.current.clear();
 
       commitLocal((prev) => ({
         ...prev,
@@ -4003,9 +4324,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : prev.earlyAlerts,
       }));
 
+      if (firebaseUser?.emailVerified) {
+        window.setTimeout(() => {
+          void syncInitialDataToFirestore();
+        }, 0);
+      }
+
       return {
         ok: true,
-        message: `Respaldo cargado: ${mergedTeachers.length} docentes, ${validSubjects.length} asignaciones y ${validSchedule.length} bloques de horario.`,
+        message: firebaseUser?.emailVerified
+          ? `Respaldo cargado y guardándose automáticamente en la nube: ${mergedTeachers.length} docentes, ${validSubjects.length} asignaciones y ${validSchedule.length} bloques.`
+          : `Respaldo cargado localmente: ${mergedTeachers.length} docentes, ${validSubjects.length} asignaciones y ${validSchedule.length} bloques. Conecta la Nube para sincronizar automáticamente.`,
         counts: {
           teachers: mergedTeachers.length,
           subjects: validSubjects.length,
@@ -4014,7 +4343,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       };
     },
-    [commitLocal]
+    [commitLocal, firebaseUser, syncInitialDataToFirestore]
   );
 
   const resetDemoData = useCallback(() => {
@@ -4032,6 +4361,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         cloudConnected: Boolean(firebaseUser && firebaseUser.emailVerified),
         cloudHasData,
         cloudSyncing,
+        pendingSyncCount,
+        localSaveWarning,
         signInGoogle: signInWithGooglePopup,
         signOutGoogle: signOutFirebase,
         syncInitialDataToFirestore,

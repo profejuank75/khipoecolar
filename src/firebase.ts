@@ -110,13 +110,13 @@ export function describeAuthError(error: unknown): string {
     case 'auth/cancelled-popup-request':
       return 'Ya había una solicitud de inicio de sesión en curso. Intenta de nuevo o usa un archivo de respaldo (.json).';
     case 'auth/unauthorized-domain':
-      return 'Este dominio no está autorizado para iniciar sesión con Google. Usa "Importar Respaldo (.json)" o CSV en este dispositivo.';
+      return 'Este dominio aún no está autorizado en Firebase Authentication. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains para activar el guardado automático en la nube en este sitio.';
     case 'auth/operation-not-supported-in-this-environment':
-      return 'Este navegador no admite ventanas emergentes de Google. Carga los datos mediante un archivo de respaldo (.json) o CSV.';
+      return 'Este navegador no admite ventanas emergentes de Google. Los cambios se guardan localmente en cola hasta conectar desde un navegador compatible.';
     case 'auth/network-request-failed':
-      return 'Sin conexión a internet para validar la sesión de Google. Puedes continuar trabajando localmente con un respaldo (.json) o CSV.';
+      return 'Sin conexión a internet para validar la sesión de Google. Los cambios quedan guardados localmente en cola y se sincronizarán al recuperar conexión.';
     default:
-      return 'No se pudo conectar la sesión del administrador. Por seguridad, en otros dispositivos usa "Importar Respaldo (.json)" o "Importar CSV" sin compartir la cuenta de Google.';
+      return 'No se pudo conectar la sesión del administrador. Tus cambios siguen guardados localmente en cola hasta que puedas conectar la nube.';
   }
 }
 
