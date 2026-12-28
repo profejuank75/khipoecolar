@@ -28,7 +28,9 @@ import {
   EarlyAlertPrefill,
   GradeEntry,
   GradeImprovementProcedure,
+  TeacherProfile,
   UserRole,
+  canViewAllAcademicRecords,
   canViewMieeConfig,
 } from '../types/education';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
@@ -37,6 +39,7 @@ import { MieeConfigPanel } from './MieeConfigPanel';
 interface GradebookAndLawProps {
   initialCourseId?: string;
   initialSubjectId?: string;
+  currentTeacher?: TeacherProfile | null;
   activeRole?: UserRole;
   actorName?: string;
   onActivateEarlyAlert?: (prefill: EarlyAlertPrefill) => void;
@@ -215,19 +218,44 @@ const ITEM_GROUP_STYLES: Record<
 export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
   initialCourseId,
   initialSubjectId,
+  currentTeacher,
   activeRole = 'docente',
   actorName = 'Docente Responsable',
   onActivateEarlyAlert,
 }) => {
   const {
     state,
+    setActivePeriod,
     upsertGrade,
     upsertGradeImprovement,
     createActivity,
   } = useSchool();
 
   const canConfigureMiee = canViewMieeConfig(activeRole);
+  const viewAll = canViewAllAcademicRecords(activeRole) || !currentTeacher;
   const mieeConfig = state.mieeConfig ?? DEFAULT_ANDES_MIEE_CONFIG;
+
+  const visibleSubjects = viewAll
+    ? state.subjects
+    : state.subjects.filter((s) => s.teacherId === currentTeacher.id);
+  const visibleCourses = viewAll
+    ? state.courses
+    : state.courses.filter((c) => visibleSubjects.some((s) => s.courseId === c.id));
+
+  const [courseId, setCourseId] = useState<string>(
+    initialCourseId && visibleCourses.some((c) => c.id === initialCourseId)
+      ? initialCourseId
+      : visibleCourses[0]?.id || ''
+  );
+  const effectiveCourseId = visibleCourses.some((c) => c.id === courseId)
+    ? courseId
+    : (visibleCourses[0]?.id ?? '');
+  const courseSubjects = visibleSubjects.filter((s) => s.courseId === effectiveCourseId);
+  const [subjectId, setSubjectId] = useState<string>(
+    initialSubjectId && courseSubjects.some((s) => s.id === initialSubjectId)
+      ? initialSubjectId
+      : courseSubjects[0]?.id || ''
+  );
 
   const findExistingAlert = (
     studentId: string,
@@ -252,7 +280,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
     const isSummative = act.type === 'examen' || act.type === 'interdisciplinar';
     return {
       studentId,
-      courseId,
+      courseId: effectiveCourseId,
       subjectId: activeSubject?.id ?? '',
       periodId: state.activePeriodId,
       activityId: act.id,
@@ -267,13 +295,6 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
     };
   };
 
-  const [courseId, setCourseId] = useState<string>(
-    initialCourseId || state.courses[0]?.id || ''
-  );
-  const courseSubjects = state.subjects.filter((s) => s.courseId === courseId);
-  const [subjectId, setSubjectId] = useState<string>(
-    initialSubjectId || courseSubjects[0]?.id || ''
-  );
   const [viewMode, setViewMode] = useState<'leccionario' | 'resumen' | 'estudiante'>(
     'leccionario'
   );
@@ -338,18 +359,39 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
 
   const activeSubject =
     courseSubjects.find((s) => s.id === subjectId) ?? courseSubjects[0];
-  const courseStudents = state.students.filter((s) => s.courseId === courseId);
+  const courseStudents = state.students.filter((s) => s.courseId === effectiveCourseId);
   const activeStudent =
     courseStudents.find((st) => st.id === selectedStudentId) ?? courseStudents[0];
 
   const subjectActivities = state.activities
     .filter(
       (a) =>
-        a.courseId === courseId &&
+        a.courseId === effectiveCourseId &&
         a.subjectId === activeSubject?.id &&
         a.periodId === state.activePeriodId
     )
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const otherPeriodWithActivities =
+    activeSubject && subjectActivities.length === 0
+      ? state.periods
+          .filter((p) => p.id !== state.activePeriodId)
+          .map((p) => {
+            const subjectCount = state.activities.filter(
+              (a) =>
+                a.courseId === effectiveCourseId &&
+                a.subjectId === activeSubject.id &&
+                a.periodId === p.id
+            ).length;
+            const visibleCount = state.activities.filter(
+              (a) =>
+                a.periodId === p.id &&
+                visibleSubjects.some((vs) => vs.id === a.subjectId)
+            ).length;
+            return { period: p, subjectCount, visibleCount };
+          })
+          .find((item) => item.subjectCount > 0 || item.visibleCount > 0)
+      : undefined;
 
   const activitiesByType: Record<ActivityType, Activity[]> = {
     tarea: subjectActivities.filter((a) => a.type === 'tarea'),
@@ -368,7 +410,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
 
   const handleCourseSelect = (nextCourseId: string) => {
     setCourseId(nextCourseId);
-    const firstSub = state.subjects.find((s) => s.courseId === nextCourseId);
+    const firstSub = visibleSubjects.find((s) => s.courseId === nextCourseId);
     setSubjectId(firstSub?.id ?? '');
     const firstStu = state.students.find((st) => st.courseId === nextCourseId);
     setSelectedStudentId(firstStu?.id ?? '');
@@ -423,9 +465,9 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
 
   const handleQuickCreateActivity = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSubject || !newTitle.trim()) return;
+    if (!activeSubject || !effectiveCourseId || !newTitle.trim()) return;
     createActivity({
-      courseId,
+      courseId: effectiveCourseId,
       subjectId: activeSubject.id,
       periodId: state.activePeriodId,
       title: newTitle.trim(),
@@ -484,7 +526,8 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
 
   const handleExportGradebookCSV = () => {
     if (!activeSubject) return;
-    const courseName = state.courses.find((c) => c.id === courseId)?.name ?? '';
+    const courseName =
+      visibleCourses.find((c) => c.id === effectiveCourseId)?.name ?? '';
 
     const groupedActivityHeaders: string[] = [];
     for (const itemType of ACTIVITY_TYPE_ORDER) {
@@ -690,23 +733,35 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
       )}
 
       {/* Course + Subject Filters + View Mode */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {state.courses.map((course) => (
-            <button
-              key={course.id}
-              type="button"
-              onClick={() => handleCourseSelect(course.id)}
-              className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap ${
-                course.id === courseId
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              {course.name}
-            </button>
-          ))}
+      {visibleCourses.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+          <p className="text-sm font-semibold text-slate-900">
+            Aún no tienes cursos ni asignaturas asignadas en tu Carga Horaria
+          </p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Por seguridad académica, cada docente visualiza únicamente las notas y promedios de los
+            cursos donde imparte clases. Solicita la asignación a Coordinación o Secretaría.
+          </p>
         </div>
+      ) : (
+        <>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {visibleCourses.map((course) => (
+                <button
+                  key={course.id}
+                  type="button"
+                  onClick={() => handleCourseSelect(course.id)}
+                  className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap ${
+                    course.id === effectiveCourseId
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {course.name}
+                </button>
+              ))}
+            </div>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
@@ -765,6 +820,41 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
           </div>
         </div>
       </div>
+
+      {activeSubject && subjectActivities.length === 0 && (
+        <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-amber-900 space-y-0.5">
+            <div className="font-semibold">
+              No hay actividades ni calificaciones registradas en{' '}
+              {state.periods.find((p) => p.id === state.activePeriodId)?.name ??
+                'el trimestre seleccionado'}{' '}
+              para {activeSubject.name}.
+            </div>
+            <div className="text-amber-800">
+              {otherPeriodWithActivities
+                ? `${otherPeriodWithActivities.period.name} ya tiene ${
+                    otherPeriodWithActivities.subjectCount > 0
+                      ? `${otherPeriodWithActivities.subjectCount} actividad(es) en esta asignatura`
+                      : `${otherPeriodWithActivities.visibleCount} actividad(es) en tu carga horaria`
+                  }.`
+                : 'Usa «Nueva Actividad» para crear insumos evaluativos y comenzar a calificar.'}
+            </div>
+          </div>
+          {otherPeriodWithActivities && (
+            <button
+              type="button"
+              onClick={() => setActivePeriod(otherPeriodWithActivities.period.id)}
+              className="px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              Cambiar a {otherPeriodWithActivities.period.shortName} (
+              {otherPeriodWithActivities.subjectCount > 0
+                ? otherPeriodWithActivities.subjectCount
+                : otherPeriodWithActivities.visibleCount}{' '}
+              act.)
+            </button>
+          )}
+        </div>
+      )}
 
       {/* VIEW 1: Grouped Leccionario Table (Activities grouped by Item + Item Average) */}
       {activeSubject && viewMode === 'leccionario' && (
@@ -1040,7 +1130,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                             onClick={() =>
                               onActivateEarlyAlert({
                                 studentId: student.id,
-                                courseId,
+                                courseId: effectiveCourseId,
                                 subjectId: activeSubject.id,
                                 periodId: state.activePeriodId,
                                 initialScore: Number(computed.finalScore!.toFixed(2)),
@@ -1218,7 +1308,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                             onClick={() =>
                               onActivateEarlyAlert({
                                 studentId: student.id,
-                                courseId,
+                                courseId: effectiveCourseId,
                                 subjectId: activeSubject.id,
                                 periodId: state.activePeriodId,
                                 initialScore: Number(computed.finalScore!.toFixed(2)),
@@ -1353,7 +1443,7 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
                           onClick={() =>
                             onActivateEarlyAlert({
                               studentId: activeStudent.id,
-                              courseId,
+                              courseId: effectiveCourseId,
                               subjectId: activeSubject.id,
                               periodId: state.activePeriodId,
                               initialScore: Number(comp.finalScore!.toFixed(2)),
@@ -1541,6 +1631,8 @@ export const GradebookAndLaw: React.FC<GradebookAndLawProps> = ({
             })}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {impTarget && (() => {

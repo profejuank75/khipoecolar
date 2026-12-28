@@ -53,6 +53,16 @@ export function isManagementRole(role: UserRole): boolean {
   return role === 'coordinador' || role === 'secretaria' || role === 'rector';
 }
 
+export function canViewAllAcademicRecords(role: UserRole): boolean {
+  return (
+    role === 'coordinador' ||
+    role === 'rector' ||
+    role === 'secretaria' ||
+    role === 'dece' ||
+    role === 'inspector'
+  );
+}
+
 export function canViewMieeConfig(role: UserRole): boolean {
   return role === 'rector' || role === 'coordinador' || role === 'secretaria';
 }

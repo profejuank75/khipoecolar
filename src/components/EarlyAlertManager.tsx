@@ -46,6 +46,8 @@ import {
   MieeReinforcementMode,
   SkillBankItem,
   TeacherProfile,
+  UserRole,
+  canViewAllAcademicRecords,
 } from '../types/education';
 import {
   computeEarlyAlertFinalScore,
@@ -62,6 +64,7 @@ interface EarlyAlertManagerProps {
   initialPrefill?: EarlyAlertPrefill | null;
   onConsumePrefill?: () => void;
   currentTeacher?: TeacherProfile | null;
+  activeRole?: UserRole;
   onOpenTutorial?: () => void;
 }
 
@@ -151,6 +154,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   initialPrefill,
   onConsumePrefill,
   currentTeacher,
+  activeRole = 'docente',
   onOpenTutorial,
 }) => {
   const {
@@ -161,6 +165,30 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
     signEarlyAlertDigitally,
     emitEarlyAlertReportAndSyncGrade,
   } = useSchool();
+
+  const viewAll = canViewAllAcademicRecords(activeRole) || !currentTeacher;
+  const visibleSubjects = useMemo(() => {
+    if (viewAll || !currentTeacher) return state.subjects;
+    return state.subjects.filter(
+      (s) =>
+        s.teacherId === currentTeacher.id ||
+        (activeRole === 'tutor' && currentTeacher.tutorCourseId === s.courseId)
+    );
+  }, [viewAll, currentTeacher, activeRole, state.subjects]);
+
+  const visibleSubjectIds = useMemo(
+    () => new Set(visibleSubjects.map((s) => s.id)),
+    [visibleSubjects]
+  );
+
+  const visibleCourses = useMemo(() => {
+    if (viewAll || !currentTeacher) return state.courses;
+    return state.courses.filter(
+      (c) =>
+        visibleSubjects.some((s) => s.courseId === c.id) ||
+        (activeRole === 'tutor' && currentTeacher.tutorCourseId === c.id)
+    );
+  }, [viewAll, currentTeacher, activeRole, state.courses, visibleSubjects]);
 
   const [activeTab, setActiveTab] = useState<RatTab>('nomina');
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
@@ -174,10 +202,10 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   const [pdfGenerating, setPdfGenerating] = useState(false);
   const [signingInProgress, setSigningInProgress] = useState(false);
   const [signerName, setSignerName] = useState<string>(
-    currentTeacher?.fullName ?? 'Ing. Juan Montenegro'
+    currentTeacher?.fullName ?? ''
   );
   const [signerCedula, setSignerCedula] = useState<string>(
-    currentTeacher?.cedula ?? '0602914533'
+    currentTeacher?.cedula ?? ''
   );
   const [signerRole, setSignerRole] = useState<string>(
     currentTeacher?.title ?? 'Docente Responsable'
@@ -192,7 +220,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
 
   // Create new RAT case modal/drawer
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [draftCourseId, setDraftCourseId] = useState<string>(state.courses[0]?.id ?? '');
+  const [draftCourseId, setDraftCourseId] = useState<string>(visibleCourses[0]?.id ?? '');
   const [draftStudentId, setDraftStudentId] = useState<string>('');
   const [draftSubjectId, setDraftSubjectId] = useState<string>('');
   const [draftMoment, setDraftMoment] = useState<EarlyAlertMoment>('formativa_continua');
@@ -323,20 +351,30 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
   // Synchronize draft selectors when opening create form
   useEffect(() => {
     if (!showCreateForm) return;
-    const cId = draftCourseId || state.courses[0]?.id || '';
-    if (!draftCourseId && cId) setDraftCourseId(cId);
+    const cId =
+      draftCourseId && visibleCourses.some((c) => c.id === draftCourseId)
+        ? draftCourseId
+        : (visibleCourses[0]?.id ?? '');
+    if (draftCourseId !== cId) setDraftCourseId(cId);
     const courseStudents = state.students.filter((s) => s.courseId === cId);
     if (courseStudents.length > 0 && !courseStudents.some((s) => s.id === draftStudentId)) {
       setDraftStudentId(courseStudents[0].id);
     }
-    const courseSubjects = state.subjects.filter((s) => s.courseId === cId);
+    const courseSubjects = visibleSubjects.filter((s) => s.courseId === cId);
     if (courseSubjects.length > 0 && !courseSubjects.some((s) => s.id === draftSubjectId)) {
       setDraftSubjectId(courseSubjects[0].id);
     }
-  }, [showCreateForm, draftCourseId, draftStudentId, draftSubjectId, state.courses, state.students, state.subjects]);
+  }, [showCreateForm, draftCourseId, draftStudentId, draftSubjectId, visibleCourses, state.students, visibleSubjects]);
 
   const filteredAlerts = useMemo(() => {
     return (state.earlyAlerts ?? []).filter((a) => {
+      if (
+        !viewAll &&
+        !visibleSubjectIds.has(a.subjectId) &&
+        !(activeRole === 'tutor' && currentTeacher?.tutorCourseId === a.courseId)
+      ) {
+        return false;
+      }
       if (selectedCourseId !== 'all' && a.courseId !== selectedCourseId) return false;
       if (selectedSubjectId !== 'all' && a.subjectId !== selectedSubjectId) return false;
       if (selectedMoment !== 'all' && a.moment !== selectedMoment) return false;
@@ -348,6 +386,10 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
     });
   }, [
     state.earlyAlerts,
+    viewAll,
+    visibleSubjectIds,
+    activeRole,
+    currentTeacher,
     selectedCourseId,
     selectedSubjectId,
     selectedMoment,
@@ -381,14 +423,10 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
 
   const availableSubjectsForFilter = useMemo(() => {
     if (selectedCourseId === 'all') {
-      const seen = new Map<string, string>();
-      state.subjects.forEach((s) => {
-        if (!seen.has(s.name)) seen.set(s.name, s.id);
-      });
-      return state.subjects;
+      return visibleSubjects;
     }
-    return state.subjects.filter((s) => s.courseId === selectedCourseId);
-  }, [state.subjects, selectedCourseId]);
+    return visibleSubjects.filter((s) => s.courseId === selectedCourseId);
+  }, [visibleSubjects, selectedCourseId]);
 
   // Metrics
   const kpis = useMemo(() => {
@@ -912,7 +950,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                 onChange={(e) => setDraftCourseId(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-900"
               >
-                {state.courses.map((c) => (
+                {visibleCourses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -944,7 +982,7 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
                 onChange={(e) => setDraftSubjectId(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white text-slate-900"
               >
-                {state.subjects
+                {visibleSubjects
                   .filter((s) => s.courseId === draftCourseId)
                   .map((s) => (
                     <option key={s.id} value={s.id}>
@@ -1098,8 +1136,8 @@ export const EarlyAlertManager: React.FC<EarlyAlertManagerProps> = ({
             }}
             className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-800"
           >
-            <option value="all">Todos los cursos ({state.courses.length})</option>
-            {state.courses.map((c) => (
+            <option value="all">Todos los cursos ({visibleCourses.length})</option>
+            {visibleCourses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>

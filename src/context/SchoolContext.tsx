@@ -1233,7 +1233,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
 
-    subscribeSubcollection<Student>('students', 200, (items) => {
+    subscribeSubcollection<Student>('students', 500, (items) => {
       setState((prev) => {
         const merged = mergeById('students', items, prev.students);
         const next = { ...prev, students: merged };
@@ -1257,7 +1257,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
 
-    subscribeSubcollection<Activity>('activities', 200, (items) => {
+    subscribeSubcollection<Activity>('activities', 500, (items) => {
       setState((prev) => {
         const merged = mergeById('activities', items, prev.activities);
         const next = { ...prev, activities: merged };
@@ -1266,7 +1266,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
 
-    subscribeSubcollection<GradeEntry>('grades', 400, (items) => {
+    subscribeSubcollection<GradeEntry>('grades', 2000, (items) => {
       setState((prev) => {
         const merged = mergeByKey(
           'grades',
@@ -1280,7 +1280,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
 
-    subscribeSubcollection<AttendanceRecord>('attendance', 300, (items) => {
+    subscribeSubcollection<AttendanceRecord>('attendance', 1000, (items) => {
       setState((prev) => {
         const merged = mergeById('attendance', items, prev.attendance);
         const next = { ...prev, attendance: merged };
@@ -2120,11 +2120,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           alertsSnap,
         ] = await Promise.all([
           getDocs(query(collection(db, 'schools', uid, 'courses'), where('ownerId', '==', uid), limit(100))),
-          getDocs(query(collection(db, 'schools', uid, 'students'), where('ownerId', '==', uid), limit(200))),
+          getDocs(query(collection(db, 'schools', uid, 'students'), where('ownerId', '==', uid), limit(500))),
           getDocs(query(collection(db, 'schools', uid, 'scheduleSlots'), where('ownerId', '==', uid), limit(1000))),
-          getDocs(query(collection(db, 'schools', uid, 'activities'), where('ownerId', '==', uid), limit(200))),
-          getDocs(query(collection(db, 'schools', uid, 'grades'), where('ownerId', '==', uid), limit(400))),
-          getDocs(query(collection(db, 'schools', uid, 'attendance'), where('ownerId', '==', uid), limit(300))),
+          getDocs(query(collection(db, 'schools', uid, 'activities'), where('ownerId', '==', uid), limit(500))),
+          getDocs(query(collection(db, 'schools', uid, 'grades'), where('ownerId', '==', uid), limit(2000))),
+          getDocs(query(collection(db, 'schools', uid, 'attendance'), where('ownerId', '==', uid), limit(1000))),
           getDocs(query(collection(db, 'schools', uid, 'earlyAlerts'), where('ownerId', '==', uid), limit(200))),
         ]);
 

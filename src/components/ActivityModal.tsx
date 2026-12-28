@@ -18,10 +18,11 @@ import {
   ACTIVITY_TYPE_LABELS,
   ACTIVITY_TYPE_ORDER,
 } from '../utils/evaluation';
-import { ActivityType, Course } from '../types/education';
+import { ActivityType, Course, Subject } from '../types/education';
 
 interface ActivityModalProps {
   courses: Course[];
+  subjects?: Subject[];
   initialCourseId: string;
   initialSubjectId: string;
   isOpen: boolean;
@@ -30,17 +31,19 @@ interface ActivityModalProps {
 
 export const ActivityModal: React.FC<ActivityModalProps> = ({
   courses,
+  subjects,
   initialCourseId,
   initialSubjectId,
   isOpen,
   onClose,
 }) => {
   const { state, createActivity } = useSchool();
+  const availableSubjects = subjects ?? state.subjects;
 
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([
     initialCourseId || courses[0]?.id || '',
   ]);
-  const courseSubjects = state.subjects.filter((s) =>
+  const courseSubjects = availableSubjects.filter((s) =>
     selectedCourseIds.includes(s.courseId)
   );
   const [subjectId, setSubjectId] = useState<string>(
@@ -67,12 +70,20 @@ export const ActivityModal: React.FC<ActivityModalProps> = ({
 
   if (!isOpen) return null;
 
+  const activeSubjectTemplate =
+    courseSubjects.find((s) => s.id === subjectId) ?? courseSubjects[0];
+
   const handleToggleCourse = (cId: string) => {
-    setSelectedCourseIds((prev) =>
-      prev.includes(cId)
+    setSelectedCourseIds((prev) => {
+      const next = prev.includes(cId)
         ? prev.filter((id) => id !== cId)
-        : [...prev, cId]
-    );
+        : [...prev, cId];
+      if (next.length > 0 && !next.some((id) => availableSubjects.some((s) => s.courseId === id && s.id === subjectId))) {
+        const firstSub = availableSubjects.find((s) => next.includes(s.courseId));
+        if (firstSub) setSubjectId(firstSub.id);
+      }
+      return next;
+    });
   };
 
   const handleAiGenerate = () => {
@@ -85,17 +96,27 @@ export const ActivityModal: React.FC<ActivityModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || selectedCourseIds.length === 0 || !subjectId) return;
+    if (!title.trim() || selectedCourseIds.length === 0) return;
+
+    const templateSubject =
+      availableSubjects.find((s) => s.id === subjectId) ?? courseSubjects[0];
 
     for (const cId of selectedCourseIds) {
       const sub =
-        state.subjects.find((s) => s.courseId === cId && s.name.toLowerCase().includes('comput')) ||
-        state.subjects.find((s) => s.courseId === cId) ||
-        state.subjects[0];
+        availableSubjects.find((s) => s.courseId === cId && s.id === templateSubject?.id) ||
+        availableSubjects.find(
+          (s) =>
+            s.courseId === cId &&
+            templateSubject &&
+            s.name.toLowerCase() === templateSubject.name.toLowerCase()
+        ) ||
+        availableSubjects.find((s) => s.courseId === cId);
+
+      if (!sub) continue;
 
       createActivity({
         courseId: cId,
-        subjectId: sub?.id || subjectId,
+        subjectId: sub.id,
         periodId,
         title: title.trim(),
         description: description.trim() || 'Actividad creada desde el panel docente.',
@@ -197,8 +218,28 @@ export const ActivityModal: React.FC<ActivityModalProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Trimestre, Pub Date, Due Date */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* Row 2: Asignatura, Trimestre, Pub Date, Due Date */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Asignatura
+              </label>
+              <select
+                value={activeSubjectTemplate?.id ?? ''}
+                onChange={(e) => setSubjectId(e.target.value)}
+                className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                {courseSubjects.map((s) => {
+                  const crs = courses.find((c) => c.id === s.courseId);
+                  return (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {crs ? ` (${crs.shortName})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
                 Trimestre / Periodo

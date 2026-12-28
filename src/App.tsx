@@ -131,6 +131,8 @@ const PlatformWorkspace: React.FC = () => {
 
   const handleLoginSuccess = (teacher: TeacherProfile, initialRole: UserRole) => {
     saveSession({ teacherId: teacher.id, activeRole: initialRole });
+    setFocusedCourseId(undefined);
+    setFocusedSubjectId(undefined);
     setWorkspaceMode('portal');
     setSection(isManagementRole(initialRole) ? 'coordinacion' : 'mis_cursos');
   };
@@ -139,12 +141,16 @@ const PlatformWorkspace: React.FC = () => {
     if (!authSession || !currentTeacher) return;
     if (!currentTeacher.roles.includes(role)) return;
     saveSession({ teacherId: currentTeacher.id, activeRole: role });
+    setFocusedCourseId(undefined);
+    setFocusedSubjectId(undefined);
     setWorkspaceMode('portal');
     setSection(isManagementRole(role) ? 'coordinacion' : 'mis_cursos');
   };
 
   const handleLogout = async () => {
     saveSession(null);
+    setFocusedCourseId(undefined);
+    setFocusedSubjectId(undefined);
     setWorkspaceMode('portal');
   };
 
@@ -544,16 +550,19 @@ const PlatformWorkspace: React.FC = () => {
               )}
               {section === 'actividades' && (
                 <ActivitiesManager
-                  key={`act-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
+                  key={`act-${currentTeacher.id}-${activeRole}-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
                   initialSubjectId={focusedSubjectId}
+                  currentTeacher={currentTeacher}
+                  activeRole={activeRole}
                 />
               )}
               {section === 'notas' && (
                 <GradebookAndLaw
-                  key={`grd-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
+                  key={`grd-${currentTeacher.id}-${activeRole}-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
                   initialSubjectId={focusedSubjectId}
+                  currentTeacher={currentTeacher}
                   activeRole={activeRole}
                   actorName={currentTeacher.fullName}
                   onActivateEarlyAlert={handleActivateEarlyAlert}
@@ -561,15 +570,19 @@ const PlatformWorkspace: React.FC = () => {
               )}
               {section === 'asistencia' && (
                 <AttendanceManager
-                  key={`att-${focusedCourseId ?? 'default'}`}
+                  key={`att-${currentTeacher.id}-${activeRole}-${focusedCourseId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
+                  currentTeacher={currentTeacher}
+                  activeRole={activeRole}
                 />
               )}
               {section === 'alertas' && (
                 <EarlyAlertManager
+                  key={`rat-${currentTeacher.id}-${activeRole}`}
                   initialPrefill={alertPrefill}
                   onConsumePrefill={() => setAlertPrefill(null)}
                   currentTeacher={currentTeacher}
+                  activeRole={activeRole}
                   onOpenTutorial={() => setSection('tutoriales')}
                 />
               )}

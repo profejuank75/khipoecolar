@@ -6,7 +6,13 @@ import {
   SCHOOL_TIME_BLOCKS,
   getCourseTimeBlocks,
 } from '../utils/evaluation';
-import { DayOfWeek, TeacherProfile, UserRole, isManagementRole } from '../types/education';
+import {
+  DayOfWeek,
+  TeacherProfile,
+  UserRole,
+  canViewAllAcademicRecords,
+  isManagementRole,
+} from '../types/education';
 
 interface ScheduleGeneratorProps {
   currentTeacher?: TeacherProfile;
@@ -23,7 +29,9 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
     clearSchedule,
   } = useSchool();
   const isManager = isManagementRole(activeRole);
+  const canViewAll = isManager || canViewAllAcademicRecords(activeRole);
   const [viewMode, setViewMode] = useState<'docente' | 'curso'>('docente');
+  const effectiveViewMode = canViewAll ? viewMode : 'docente';
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(
     currentTeacher?.id ?? state.teachers[0]?.id ?? ''
   );
@@ -118,7 +126,7 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
   };
 
   const handleExportCSV = () => {
-    if (viewMode === 'docente' && selectedTeacher) {
+    if (effectiveViewMode === 'docente' && selectedTeacher) {
       const headers = ['Hora', ...DAYS_OF_WEEK];
       const rows = SCHOOL_TIME_BLOCKS.map((block) => {
         const cells = DAYS_OF_WEEK.map((day) => {
@@ -256,31 +264,33 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
               setFeedback(null);
             }}
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              viewMode === 'docente'
+              effectiveViewMode === 'docente'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Mi Horario Docente ({teacherSlots.length}/{totalAssignedHours} h/sem)
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('curso');
-              setEditingCell(null);
-              setFeedback(null);
-            }}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              viewMode === 'curso'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Editar por Curso
-          </button>
+          {canViewAll && (
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('curso');
+                setEditingCell(null);
+                setFeedback(null);
+              }}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                effectiveViewMode === 'curso'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Editar por Curso
+            </button>
+          )}
         </div>
 
-        {viewMode === 'docente' && isManager && state.teachers.length > 1 && (
+        {effectiveViewMode === 'docente' && isManager && state.teachers.length > 1 && (
           <select
             value={selectedTeacher?.id ?? ''}
             onChange={(e) => {
@@ -316,7 +326,7 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
         </div>
       )}
 
-      {viewMode === 'docente' && selectedTeacher ? (
+      {effectiveViewMode === 'docente' && selectedTeacher ? (
         <div className="space-y-4">
           {/* Teacher Workload Balance */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">

@@ -130,6 +130,15 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
     ? state.courses.find((c) => c.id === teacher.tutorCourseId)
     : undefined;
 
+  const teacherSubjectIds = new Set(
+    state.subjects.filter((s) => s.teacherId === teacher.id).map((s) => s.id)
+  );
+  const teacherAlertCount = (state.earlyAlerts ?? []).filter((a) =>
+    teacherSubjectIds.has(a.subjectId)
+  ).length;
+  const activePeriodShort =
+    state.periods.find((p) => p.id === state.activePeriodId)?.shortName ?? 'Trimestre';
+
   // Get assigned subjects
   const assignedItems = state.subjects
     .filter((sub) => sub.teacherId === teacher.id)
@@ -159,17 +168,25 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
     .filter((s) => s.teacherId === teacher.id)
     .reduce((acc, s) => acc + s.weeklyHours, 0);
 
-  // Upcoming events from activities
-  const upcomingActivities = state.activities.slice(0, 5).map((act) => {
-    const course = state.courses.find((c) => c.id === act.courseId);
-    return {
-      id: act.id,
-      title: act.title,
-      courseName: course?.name ?? 'Curso',
-      dueDate: act.dueDate,
-      type: act.type,
-    };
-  });
+  // Upcoming events from teacher's own activities in the active period
+  const upcomingActivities = state.activities
+    .filter(
+      (act) =>
+        act.periodId === state.activePeriodId &&
+        teacherSubjectIds.has(act.subjectId)
+    )
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    .slice(0, 5)
+    .map((act) => {
+      const course = state.courses.find((c) => c.id === act.courseId);
+      return {
+        id: act.id,
+        title: act.title,
+        courseName: course?.name ?? 'Curso',
+        dueDate: act.dueDate,
+        type: act.type,
+      };
+    });
 
   // Schedule grid hours (40-min blocks matching reference image)
   const timeSlots = [
@@ -185,10 +202,6 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   ];
 
   const daysOfWeek = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
-
-  const teacherSubjectIds = new Set(
-    state.subjects.filter((s) => s.teacherId === teacher.id).map((s) => s.id)
-  );
 
   // Dynamic lookup from state.schedule so coordinator edits update instantly
   const getScheduleCell = (day: string, blockIndex: number, start: string) => {
@@ -327,9 +340,9 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
               <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
               <span>Alertas Tempranas (RAT)</span>
             </span>
-            {(state.earlyAlerts?.length ?? 0) > 0 && (
+            {teacherAlertCount > 0 && (
               <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold tabular-nums bg-white border border-red-200 rounded-md text-red-700">
-                {state.earlyAlerts.length}
+                {teacherAlertCount}
               </span>
             )}
           </button>
@@ -748,7 +761,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
               Próximos Eventos
             </h4>
             <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full">
-              Trimestre II
+              {activePeriodShort}
             </span>
           </div>
 

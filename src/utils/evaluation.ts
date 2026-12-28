@@ -274,9 +274,12 @@ export function computeStudentSubjectGrades(
     const ratScores: number[] = [];
     for (const act of actsOfType) {
       const entry = grades.find((g) => g.studentId === studentId && g.activityId === act.id);
-      if (entry && entry.score !== null && !Number.isNaN(entry.score)) {
+      const rawScore = entry?.score;
+      const numericScore =
+        rawScore !== null && rawScore !== undefined ? Number(rawScore) : Number.NaN;
+      if (!Number.isNaN(numericScore)) {
         // Normalize to scaleMax (10) in case an activity had a different maxScore
-        const normalized = (entry.score / (act.maxScore || 10)) * model.scaleMax;
+        const normalized = (numericScore / (act.maxScore || 10)) * model.scaleMax;
         if (act.id.startsWith('act-rat-')) {
           ratScores.push(normalized);
         } else {
