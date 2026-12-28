@@ -42,6 +42,14 @@ import {
 } from '../types/education';
 import { INITIAL_SCHOOL_STATE } from '../data/seedData';
 import {
+  OFFICIAL_STUDENTS_2026,
+  OFFICIAL_TEACHERS_2026,
+  buildOfficialStudentsList,
+  buildSampleEarlyAlerts,
+  matchTeacherByName,
+  tokenizePersonName,
+} from '../data/officialRoster2026';
+import {
   DEFAULT_ANDES_MIEE_CONFIG,
   LAW_PRESETS,
   computeEarlyAlertFinalScore,
@@ -320,6 +328,16 @@ interface SchoolContextValue {
   bulkUpsertTeachers: (
     rows: Array<Omit<TeacherProfile, 'id'>>
   ) => Promise<{ createdCount: number; updatedCount: number }>;
+  applyOfficialRoster2026: (options?: {
+    includeSampleRat?: boolean;
+  }) => Promise<{
+    teachersUpdated: number;
+    teachersCreated: number;
+    studentsSynced: number;
+    studentsRemoved: number;
+    sampleRatAdded: number;
+    pendingCedulas: string[];
+  }>;
   addStudent: (student: Omit<Student, 'id'>) => void;
   updateStudent: (student: Student) => void;
   regenerateCourseSchedule: (courseId: string) => {
@@ -3122,6 +3140,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const snap = await getDoc(tRef);
               if (snap.exists()) {
                 await updateDoc(tRef, {
+                  ...(/^\d{10}$/.test(normalized.cedula) ? { cedula: normalized.cedula } : {}),
                   fullName: cleanStr(normalized.fullName, 120),
                   title: cleanStr(normalized.title, 120),
                   specialty: cleanStr(normalized.specialty, 160),
@@ -3483,6 +3502,334 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return { createdCount, updatedCount };
     },
     [commitLocal, firebaseUser, ensureSchoolRootDoc, enqueuePendingOp]
+  );
+
+  const applyOfficialRoster2026 = useCallback(
+    async (options?: { includeSampleRat?: boolean }) => {
+      const includeSampleRat = options?.includeSampleRat ?? true;
+      const officialCourseIds = new Set(OFFICIAL_STUDENTS_2026.map((g) => g.courseId));
+      const pendingCedulas: string[] = [];
+      const changedTeachers: TeacherProfile[] = [];
+      const createdTeachers: TeacherProfile[] = [];
+      let studentsSynced = 0;
+      let removedStudentIds: string[] = [];
+      let syncedStudents: Student[] = [];
+      let sampleRatCases: EarlyAlertCase[] = [];
+      let createdActivities: Activity[] = [];
+      let upsertedGrades: GradeEntry[] = [];
+
+      const todayISO = new Date().toISOString().slice(0, 10);
+      const yesterdayISO = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const inThreeDaysISO = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+      const inSixDaysISO = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+
+      const prev = stateRef.current;
+      const nextTeachers = prev.teachers.map((t) => ({ ...t }));
+
+      for (const entry of OFFICIAL_TEACHERS_2026) {
+        if (!entry.cedula) {
+          pendingCedulas.push(
+            `${entry.displayName} (9 dígitos en archivo: ${entry.rawCedula})`
+          );
+          continue;
+        }
+
+        const byName = matchTeacherByName(nextTeachers, entry.fullName);
+        const byCedula = nextTeachers.find((t) => t.cedula === entry.cedula);
+        const target = byName ?? byCedula;
+
+        if (target) {
+          const idx = nextTeachers.findIndex((t) => t.id === target.id);
+          const current = nextTeachers[idx];
+          if (current.cedula !== entry.cedula) {
+            const updated: TeacherProfile = {
+              ...current,
+              cedula: entry.cedula,
+              password:
+                !current.password || current.password === current.cedula
+                  ? entry.cedula
+                  : current.password,
+            };
+            nextTeachers[idx] = updated;
+            changedTeachers.push(updated);
+          }
+        } else {
+          const newTeacher: TeacherProfile = {
+            id: `tch-ofi-${entry.cedula}`,
+            cedula: entry.cedula,
+            password: entry.cedula,
+            fullName: entry.displayName,
+            title: 'Docente de Planta',
+            specialty: 'Educación General',
+            roles: ['docente'],
+          };
+          nextTeachers.push(newTeacher);
+          createdTeachers.push(newTeacher);
+        }
+      }
+
+      // Keep students in courses outside the 11 official courses (e.g. 1.º / 2.º EGB)
+      const untouchedStudents = prev.students.filter(
+        (st) => !officialCourseIds.has(st.courseId)
+      );
+      const previousOfficialStudents = prev.students.filter((st) =>
+        officialCourseIds.has(st.courseId)
+      );
+
+      const freshOfficial = buildOfficialStudentsList().map((st) => {
+        const stTokens = tokenizePersonName(st.fullName).sort().join(' ');
+        const matchPrev = previousOfficialStudents.find(
+          (old) =>
+            old.courseId === st.courseId &&
+            tokenizePersonName(old.fullName).sort().join(' ') === stTokens
+        );
+        if (matchPrev) {
+          return {
+            ...st,
+            guardianName: matchPrev.guardianName || st.guardianName,
+            guardianRelation: matchPrev.guardianRelation || st.guardianRelation,
+            guardianPhone: matchPrev.guardianPhone || st.guardianPhone,
+            guardianEmail: matchPrev.guardianEmail || st.guardianEmail,
+            avatarUrl: matchPrev.avatarUrl,
+          };
+        }
+        return st;
+      });
+
+      const freshIds = new Set(freshOfficial.map((s) => s.id));
+      removedStudentIds = previousOfficialStudents
+        .filter((s) => !freshIds.has(s.id))
+        .map((s) => s.id);
+      syncedStudents = freshOfficial;
+      studentsSynced = freshOfficial.length;
+
+      const nextStudents = [...untouchedStudents, ...freshOfficial];
+
+      let nextActivities = prev.activities;
+      let nextGrades = prev.grades.filter(
+        (g) => !removedStudentIds.includes(g.studentId)
+      );
+      let nextAlerts = prev.earlyAlerts ?? [];
+
+      if (includeSampleRat) {
+        const sampleRaw = buildSampleEarlyAlerts(
+          todayISO,
+          yesterdayISO,
+          inThreeDaysISO,
+          inSixDaysISO
+        );
+        const nextActList = [...prev.activities];
+        const gradeMap = new Map<string, GradeEntry>(
+          nextGrades.map((g) => [`${g.studentId}::${g.activityId}`, g])
+        );
+
+        sampleRatCases = sampleRaw.map((sample) => {
+          const existingAct =
+            nextActList.find((a) => a.id === sample.activityId) ??
+            nextActList.find(
+              (a) =>
+                a.courseId === sample.courseId &&
+                a.periodId === 'per-t1' &&
+                (sample.moment === 'cierre_sumativa'
+                  ? a.type === 'examen'
+                  : a.type === 'leccion')
+            );
+
+          const fallbackActId = sample.activityId ?? `act-${sample.courseId}-${sample.moment === 'cierre_sumativa' ? 'ex1' : 'l1'}`;
+          const fallbackActTitle = sample.activityTitle ?? 'Evaluación de ejemplo';
+          let resolvedActId: string = existingAct?.id ?? fallbackActId;
+          let resolvedActTitle: string = existingAct?.title ?? fallbackActTitle;
+          const courseSub =
+            prev.subjects.find((s) => s.courseId === sample.courseId) ??
+            prev.subjects.find((s) => s.id === sample.subjectId);
+          const resolvedSubId = courseSub?.id ?? sample.subjectId;
+
+          if (!existingAct && courseSub) {
+            const newAct: Activity = {
+              id: fallbackActId,
+              courseId: sample.courseId,
+              subjectId: resolvedSubId,
+              periodId: 'per-t1',
+              title: fallbackActTitle,
+              description: 'Actividad de ejemplo para revisión y posterior eliminación.',
+              type: sample.moment === 'cierre_sumativa' ? 'examen' : 'leccion',
+              dueDate: sample.endDate,
+              maxScore: 10,
+              published: true,
+              createdAt: yesterdayISO,
+            };
+            nextActList.push(newAct);
+            createdActivities.push(newAct);
+            resolvedActId = newAct.id;
+            resolvedActTitle = newAct.title;
+          }
+
+          // Ensure coherent < 7.00 sample grade for this RAT case
+          const gKey = `${sample.studentId}::${resolvedActId}`;
+          const sampleGrade: GradeEntry = {
+            studentId: sample.studentId,
+            activityId: resolvedActId,
+            score: sample.initialScore,
+            updatedAt: todayISO,
+          };
+          gradeMap.set(gKey, sampleGrade);
+          upsertedGrades.push(sampleGrade);
+
+          // Also ensure classmates have realistic sample grades if missing on that activity
+          const courseStus = freshOfficial.filter(
+            (s) => s.courseId === sample.courseId && s.id !== sample.studentId
+          );
+          courseStus.forEach((stu, i) => {
+            const key = `${stu.id}::${resolvedActId}`;
+            if (!gradeMap.has(key)) {
+              const entry: GradeEntry = {
+                studentId: stu.id,
+                activityId: resolvedActId,
+                score: [9.2, 8.4, 7.8, 8.9, 7.6][i % 5],
+                updatedAt: todayISO,
+              };
+              gradeMap.set(key, entry);
+              upsertedGrades.push(entry);
+            }
+          });
+
+          return {
+            ...sample,
+            subjectId: resolvedSubId,
+            activityId: resolvedActId,
+            activityTitle: resolvedActTitle,
+          };
+        });
+
+        nextActivities = nextActList;
+        nextGrades = Array.from(gradeMap.values());
+
+        const sampleIds = new Set(sampleRatCases.map((a) => a.id));
+        nextAlerts = [
+          ...sampleRatCases,
+          ...nextAlerts.filter((a) => !sampleIds.has(a.id)),
+        ];
+      }
+
+      commitLocal((cur) => ({
+        ...cur,
+        teachers: nextTeachers,
+        students: nextStudents,
+        activities: nextActivities,
+        grades: nextGrades,
+        earlyAlerts: nextAlerts,
+      }));
+
+      if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+        const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+        try {
+          await ensureSchoolRootDoc(uid, stateRef.current);
+
+          for (const t of [...changedTeachers, ...createdTeachers]) {
+            await writeCloudDoc(
+              'teachers',
+              t.id,
+              {
+                cedula: cleanStr(t.cedula, 10),
+                fullName: cleanStr(t.fullName, 120),
+                title: cleanStr(t.title, 120),
+                specialty: cleanStr(t.specialty, 160),
+                roles: t.roles,
+                ...(t.tutorCourseId
+                  ? { tutorCourseId: normalizeSlotIdPart(t.tutorCourseId) }
+                  : {}),
+                ...(t.avatarUrl ? { avatarUrl: cleanStr(t.avatarUrl, 300) } : {}),
+              },
+              true
+            );
+          }
+
+          for (const stu of syncedStudents) {
+            await writeCloudDoc(
+              'students',
+              stu.id,
+              {
+                code: cleanStr(stu.code, 40),
+                fullName: cleanStr(stu.fullName, 120),
+                courseId: stu.courseId,
+                guardianName: cleanStr(stu.guardianName, 120),
+                guardianRelation: cleanStr(stu.guardianRelation, 40),
+                guardianPhone: cleanStr(stu.guardianPhone, 30),
+                guardianEmail: cleanStr(stu.guardianEmail, 120),
+                ...(stu.avatarUrl ? { avatarUrl: cleanStr(stu.avatarUrl, 300) } : {}),
+              },
+              true
+            );
+          }
+
+          if (!isMemberViewRef.current) {
+            for (const oldId of removedStudentIds) {
+              const safeOldId = normalizeSlotIdPart(oldId);
+              await deleteDoc(doc(db, 'schools', uid, 'students', safeOldId)).catch(() => {});
+            }
+          }
+
+          if (includeSampleRat) {
+            for (const act of createdActivities) {
+              await writeCloudDoc(
+                'activities',
+                act.id,
+                {
+                  courseId: act.courseId,
+                  subjectId: act.subjectId,
+                  periodId: act.periodId,
+                  title: cleanStr(act.title, 160),
+                  description: cleanStr(act.description, 600),
+                  type: act.type,
+                  dueDate: act.dueDate,
+                  maxScore: act.maxScore,
+                  published: act.published,
+                },
+                true
+              );
+            }
+
+            for (const g of upsertedGrades) {
+              const gDocId = `${normalizeSlotIdPart(g.studentId)}__${normalizeSlotIdPart(g.activityId)}`;
+              await writeCloudDoc(
+                'grades',
+                gDocId,
+                {
+                  studentId: g.studentId,
+                  activityId: g.activityId,
+                  score: g.score,
+                  ...(g.submittedByStudent !== undefined
+                    ? { submittedByStudent: g.submittedByStudent }
+                    : {}),
+                },
+                true
+              );
+            }
+
+            for (const alertCase of sampleRatCases) {
+              await writeCloudDoc(
+                'earlyAlerts',
+                alertCase.id,
+                serializeEarlyAlert(alertCase),
+                true
+              );
+            }
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/teachers`);
+        }
+      }
+
+      return {
+        teachersUpdated: changedTeachers.length,
+        teachersCreated: createdTeachers.length,
+        studentsSynced,
+        studentsRemoved: removedStudentIds.length,
+        sampleRatAdded: sampleRatCases.length,
+        pendingCedulas,
+      };
+    },
+    [commitLocal, firebaseUser, ensureSchoolRootDoc, writeCloudDoc]
   );
 
   const addStudent = useCallback(
@@ -5137,6 +5484,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addTeacher,
         updateTeacher,
         bulkUpsertTeachers,
+        applyOfficialRoster2026,
         addStudent,
         updateStudent,
         regenerateCourseSchedule,

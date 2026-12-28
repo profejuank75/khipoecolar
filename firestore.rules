@@ -616,7 +616,7 @@ service cloud.firestore {
           (isSchoolOwner(schoolId) || isSchoolManager(schoolId)) &&
           validUpdateImmutables() && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'title', 'specialty', 'roles', 'tutorCourseId', 'avatarUrl', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['cedula', 'fullName', 'title', 'specialty', 'roles', 'tutorCourseId', 'avatarUrl', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(teacherId) && isOwnerOrAdmin(existing());
       }
