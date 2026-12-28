@@ -1,4 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import {
   ClassroomVisit,
   DocReviewNote,
@@ -9,9 +22,16 @@ import {
   checkLessonRegistrationRestriction,
 } from '../types/leccionario';
 import { loadInstitutionalEvents } from '../data/institutionalSchedule';
+import { useSchool } from '../context/SchoolContext';
+import { db } from '../firebase';
 
 const LECCIONARIO_STORAGE_KEY = 'khipuescolar_leccionario_v1';
 const LECCIONARIO_CHANNEL = 'khipuescolar_leccionario_sync_v1';
+
+function toSafeItemId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
+  return cleaned || `lec-${Date.now()}`;
+}
 
 export const DEFAULT_LECCIONARIO_CONFIG: LeccionarioConfig = {
   maxHomeworkPerCoursePerWeek: 4,
@@ -164,24 +184,201 @@ function loadLeccionarioState(): LeccionarioState {
 }
 
 export function useLeccionario() {
+  const { authReady, firebaseUser } = useSchool();
   const [lecState, setLecState] = useState<LeccionarioState>(loadLeccionarioState);
+  const lecStateRef = useRef<LeccionarioState>(lecState);
+  const deletedIdsRef = useRef<Set<string>>(new Set());
+  const backfilledUidRef = useRef<string | null>(null);
 
-  const commit = useCallback((updater: (prev: LeccionarioState) => LeccionarioState) => {
-    setLecState((prev) => {
-      const next = updater(prev);
-      try {
-        localStorage.setItem(LECCIONARIO_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
-      if (typeof BroadcastChannel !== 'undefined') {
-        const ch = new BroadcastChannel(LECCIONARIO_CHANNEL);
-        ch.postMessage({ type: 'LECCIONARIO_SYNC', payload: next });
-        ch.close();
-      }
-      return next;
-    });
+  useEffect(() => {
+    lecStateRef.current = lecState;
+  }, [lecState]);
+
+  const persistLocal = useCallback((next: LeccionarioState) => {
+    try {
+      localStorage.setItem(LECCIONARIO_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(LECCIONARIO_CHANNEL);
+      ch.postMessage({ type: 'LECCIONARIO_SYNC', payload: next });
+      ch.close();
+    }
   }, []);
+
+  const commit = useCallback(
+    (updater: (prev: LeccionarioState) => LeccionarioState) => {
+      setLecState((prev) => {
+        const next = updater(prev);
+        persistLocal(next);
+        return next;
+      });
+    },
+    [persistLocal]
+  );
+
+  const upsertCloudItem = useCallback(
+    async (kind: 'lesson' | 'document' | 'visit' | 'config', rawId: string, value: unknown) => {
+      if (!firebaseUser?.emailVerified) return;
+      const uid = firebaseUser.uid;
+      const docId = toSafeItemId(rawId);
+      const payload = JSON.stringify(value);
+      if (payload.length < 2 || payload.length > 50000) return;
+      const updatedAtIso = new Date().toISOString().slice(0, 40);
+      const itemRef = doc(db, 'schools', uid, 'leccionarioItems', docId);
+      try {
+        const snap = await getDoc(itemRef);
+        if (snap.exists()) {
+          await updateDoc(itemRef, {
+            kind,
+            payload,
+            updatedAtIso,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(itemRef, {
+            kind,
+            payload,
+            updatedAtIso,
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.warn('Error sincronizando Leccionario:', docId, err);
+      }
+    },
+    [firebaseUser]
+  );
+
+  const deleteCloudItem = useCallback(
+    async (rawId: string) => {
+      const docId = toSafeItemId(rawId);
+      deletedIdsRef.current.add(docId);
+      if (!firebaseUser?.emailVerified) return;
+      const uid = firebaseUser.uid;
+      try {
+        await deleteDoc(doc(db, 'schools', uid, 'leccionarioItems', docId));
+      } catch (err) {
+        console.warn('Error eliminando registro de Leccionario:', docId, err);
+      }
+    },
+    [firebaseUser]
+  );
+
+  // Real-time Firestore listener for Leccionario items
+  useEffect(() => {
+    if (!authReady || !firebaseUser?.emailVerified) return;
+    const uid = firebaseUser.uid;
+    const q = query(
+      collection(db, 'schools', uid, 'leccionarioItems'),
+      where('ownerId', '==', uid),
+      limit(500)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const cloudLessons: LessonRecord[] = [];
+        const cloudDocs: TeacherDocument[] = [];
+        const cloudVisits: ClassroomVisit[] = [];
+        let cloudConfig: LeccionarioConfig | null = null;
+        const cloudLessonIds = new Set<string>();
+        const cloudDocIds = new Set<string>();
+        const cloudVisitIds = new Set<string>();
+
+        for (const d of snapshot.docs) {
+          const data = d.data() as { kind?: string; payload?: string };
+          if (typeof data.payload !== 'string') continue;
+          try {
+            const parsed = JSON.parse(data.payload);
+            if (data.kind === 'lesson' && parsed?.id) {
+              cloudLessons.push(parsed as LessonRecord);
+              cloudLessonIds.add(toSafeItemId(parsed.id));
+            } else if (data.kind === 'document' && parsed?.id) {
+              cloudDocs.push(parsed as TeacherDocument);
+              cloudDocIds.add(toSafeItemId(parsed.id));
+            } else if (data.kind === 'visit' && parsed?.id) {
+              cloudVisits.push(parsed as ClassroomVisit);
+              cloudVisitIds.add(toSafeItemId(parsed.id));
+            } else if (data.kind === 'config' && parsed && typeof parsed === 'object') {
+              cloudConfig = {
+                ...DEFAULT_LECCIONARIO_CONFIG,
+                ...(parsed as Partial<LeccionarioConfig>),
+              };
+            }
+          } catch {
+            // ignore malformed item
+          }
+        }
+
+        // One-time backfill of local-only items when this browser has data not yet in Firestore
+        if (backfilledUidRef.current !== uid) {
+          backfilledUidRef.current = uid;
+          const localSnap = lecStateRef.current;
+          for (const l of localSnap.lessons) {
+            if (!cloudLessonIds.has(toSafeItemId(l.id)) && !deletedIdsRef.current.has(toSafeItemId(l.id))) {
+              void upsertCloudItem('lesson', l.id, l);
+            }
+          }
+          for (const docItem of localSnap.documents) {
+            if (!cloudDocIds.has(toSafeItemId(docItem.id)) && !deletedIdsRef.current.has(toSafeItemId(docItem.id))) {
+              void upsertCloudItem('document', docItem.id, docItem);
+            }
+          }
+          for (const v of localSnap.visits) {
+            if (!cloudVisitIds.has(toSafeItemId(v.id)) && !deletedIdsRef.current.has(toSafeItemId(v.id))) {
+              void upsertCloudItem('visit', v.id, v);
+            }
+          }
+          if (!cloudConfig) {
+            void upsertCloudItem('config', 'config-main', localSnap.config);
+          }
+        }
+
+        if (snapshot.empty) return;
+
+        setLecState((prev) => {
+          const mergedLessons = [
+            ...cloudLessons,
+            ...prev.lessons.filter(
+              (l) => !cloudLessonIds.has(toSafeItemId(l.id)) && !deletedIdsRef.current.has(toSafeItemId(l.id))
+            ),
+          ].sort((a, b) => (b.updatedAt ?? b.date ?? '').localeCompare(a.updatedAt ?? a.date ?? ''));
+
+          const mergedDocs = [
+            ...cloudDocs,
+            ...prev.documents.filter(
+              (d) => !cloudDocIds.has(toSafeItemId(d.id)) && !deletedIdsRef.current.has(toSafeItemId(d.id))
+            ),
+          ];
+
+          const mergedVisits = [
+            ...cloudVisits,
+            ...prev.visits.filter(
+              (v) => !cloudVisitIds.has(toSafeItemId(v.id)) && !deletedIdsRef.current.has(toSafeItemId(v.id))
+            ),
+          ];
+
+          const next: LeccionarioState = {
+            config: cloudConfig ?? prev.config,
+            lessons: mergedLessons,
+            documents: mergedDocs,
+            visits: mergedVisits,
+          };
+          persistLocal(next);
+          return next;
+        });
+      },
+      (err) => {
+        console.warn('Listener de Leccionario pendiente:', err);
+      }
+    );
+
+    return unsub;
+  }, [authReady, firebaseUser, persistLocal, upsertCloudItem]);
 
   useEffect(() => {
     let ch: BroadcastChannel | null = null;
@@ -243,6 +440,7 @@ export function useLeccionario() {
           }) para este curso y bloque en la fecha ${record.date}. Edita el registro existente para evitar duplicidad.`,
         };
       }
+      deletedIdsRef.current.delete(toSafeItemId(record.id));
       commit((prev) => {
         const idx = prev.lessons.findIndex((l) => l.id === record.id);
         const lessons =
@@ -251,9 +449,10 @@ export function useLeccionario() {
             : [record, ...prev.lessons];
         return { ...prev, lessons };
       });
+      void upsertCloudItem('lesson', record.id, record);
       return { ok: true };
     },
-    [commit, lecState.lessons, lecState.config]
+    [commit, lecState.lessons, lecState.config, upsertCloudItem]
   );
 
   const deleteLessonRecord = useCallback(
@@ -262,12 +461,14 @@ export function useLeccionario() {
         ...prev,
         lessons: prev.lessons.filter((l) => l.id !== lessonId),
       }));
+      void deleteCloudItem(lessonId);
     },
-    [commit]
+    [commit, deleteCloudItem]
   );
 
   const saveDocument = useCallback(
     (docItem: TeacherDocument) => {
+      deletedIdsRef.current.delete(toSafeItemId(docItem.id));
       commit((prev) => {
         const idx = prev.documents.findIndex((d) => d.id === docItem.id);
         const documents =
@@ -276,27 +477,32 @@ export function useLeccionario() {
             : [docItem, ...prev.documents];
         return { ...prev, documents };
       });
+      void upsertCloudItem('document', docItem.id, docItem);
     },
-    [commit]
+    [commit, upsertCloudItem]
   );
 
   const addDocumentReview = useCallback(
     (docId: string, note: DocReviewNote) => {
+      let updatedDoc: TeacherDocument | null = null;
       commit((prev) => ({
         ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === docId
-            ? {
-                ...d,
-                status: note.status,
-                reviewNotes: [note, ...d.reviewNotes],
-                updatedAt: new Date().toISOString(),
-              }
-            : d
-        ),
+        documents: prev.documents.map((d) => {
+          if (d.id !== docId) return d;
+          updatedDoc = {
+            ...d,
+            status: note.status,
+            reviewNotes: [note, ...d.reviewNotes],
+            updatedAt: new Date().toISOString(),
+          };
+          return updatedDoc;
+        }),
       }));
+      if (updatedDoc) {
+        void upsertCloudItem('document', docId, updatedDoc);
+      }
     },
-    [commit]
+    [commit, upsertCloudItem]
   );
 
   const deleteDocument = useCallback(
@@ -305,12 +511,14 @@ export function useLeccionario() {
         ...prev,
         documents: prev.documents.filter((d) => d.id !== docId),
       }));
+      void deleteCloudItem(docId);
     },
-    [commit]
+    [commit, deleteCloudItem]
   );
 
   const saveVisit = useCallback(
     (visit: ClassroomVisit) => {
+      deletedIdsRef.current.delete(toSafeItemId(visit.id));
       commit((prev) => {
         const idx = prev.visits.findIndex((v) => v.id === visit.id);
         const visits =
@@ -319,8 +527,9 @@ export function useLeccionario() {
             : [visit, ...prev.visits];
         return { ...prev, visits };
       });
+      void upsertCloudItem('visit', visit.id, visit);
     },
-    [commit]
+    [commit, upsertCloudItem]
   );
 
   const deleteVisit = useCallback(
@@ -329,15 +538,17 @@ export function useLeccionario() {
         ...prev,
         visits: prev.visits.filter((v) => v.id !== visitId),
       }));
+      void deleteCloudItem(visitId);
     },
-    [commit]
+    [commit, deleteCloudItem]
   );
 
   const updateConfig = useCallback(
     (config: LeccionarioConfig) => {
       commit((prev) => ({ ...prev, config }));
+      void upsertCloudItem('config', 'config-main', config);
     },
-    [commit]
+    [commit, upsertCloudItem]
   );
 
   const importLeccionarioJson = useCallback(
@@ -356,21 +567,30 @@ export function useLeccionario() {
           message: 'El respaldo no contiene las listas de clases y documentos del Leccionario.',
         };
       }
+      const nextConfig = {
+        ...DEFAULT_LECCIONARIO_CONFIG,
+        ...(data.config ?? {}),
+      };
+      const nextLessons = data.lessons ?? [];
+      const nextDocs = data.documents ?? [];
+      const nextVisits = Array.isArray(data.visits) ? data.visits : [];
+      deletedIdsRef.current.clear();
       commit(() => ({
-        config: {
-          ...DEFAULT_LECCIONARIO_CONFIG,
-          ...(data.config ?? {}),
-        },
-        lessons: data.lessons ?? [],
-        documents: data.documents ?? [],
-        visits: Array.isArray(data.visits) ? data.visits : [],
+        config: nextConfig,
+        lessons: nextLessons,
+        documents: nextDocs,
+        visits: nextVisits,
       }));
+      void upsertCloudItem('config', 'config-main', nextConfig);
+      for (const l of nextLessons) void upsertCloudItem('lesson', l.id, l);
+      for (const d of nextDocs) void upsertCloudItem('document', d.id, d);
+      for (const v of nextVisits) void upsertCloudItem('visit', v.id, v);
       return {
         ok: true,
-        message: `Leccionario restaurado (${data.lessons.length} registro(s), ${data.documents.length} documento(s)).`,
+        message: `Leccionario restaurado (${nextLessons.length} registro(s), ${nextDocs.length} documento(s)).`,
       };
     },
-    [commit]
+    [commit, upsertCloudItem]
   );
 
   return {

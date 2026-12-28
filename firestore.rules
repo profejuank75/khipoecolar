@@ -699,6 +699,60 @@ service cloud.firestore {
           );
         allow delete: if isVerified() && isValidId(alertId) && isOwnerOrAdmin(existing());
       }
+
+      match /leccionarioItems/{itemId} {
+        allow get: if isVerified() && isValidId(itemId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
+        allow list: if isVerified() && isOwnerOrAdmin(existing());
+        allow create: if isVerified() && isValidId(itemId) &&
+          incoming().keys().hasAll(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().kind is string && incoming().kind in ['lesson', 'document', 'visit', 'config'] &&
+          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 50000 &&
+          incoming().updatedAtIso is string && incoming().updatedAtIso.size() <= 40 &&
+          incoming().ownerId == request.auth.uid &&
+          validCreateTimestamps(incoming()) &&
+          isSchoolOwner(schoolId);
+        allow update: if isVerified() && isValidId(itemId) &&
+          incoming().keys().hasAll(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().kind is string && incoming().kind in ['lesson', 'document', 'visit', 'config'] &&
+          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 50000 &&
+          incoming().updatedAtIso is string && incoming().updatedAtIso.size() <= 40 &&
+          isSchoolOwner(schoolId) &&
+          validUpdateImmutables() && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'payload', 'updatedAtIso', 'updatedAt'])
+          );
+        allow delete: if isVerified() && isValidId(itemId) && isOwnerOrAdmin(existing());
+      }
+
+      match /institutionalData/{dataId} {
+        allow get: if isVerified() && isValidId(dataId) && (
+          schoolId == request.auth.uid || isAdmin() || (resource != null && isOwnerOrAdmin(existing()))
+        );
+        allow list: if isVerified() && isOwnerOrAdmin(existing());
+        allow create: if isVerified() && isValidId(dataId) &&
+          incoming().keys().hasAll(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().kind is string && incoming().kind in ['cronograma', 'avisos'] &&
+          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 250000 &&
+          incoming().ownerId == request.auth.uid &&
+          validCreateTimestamps(incoming()) &&
+          isSchoolOwner(schoolId);
+        allow update: if isVerified() && isValidId(dataId) &&
+          incoming().keys().hasAll(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().kind is string && incoming().kind in ['cronograma', 'avisos'] &&
+          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 250000 &&
+          isSchoolOwner(schoolId) &&
+          validUpdateImmutables() && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'payload', 'updatedAt'])
+          );
+        allow delete: if isVerified() && isValidId(dataId) && isOwnerOrAdmin(existing());
+      }
     }
   }
 }

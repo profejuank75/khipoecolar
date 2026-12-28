@@ -1896,10 +1896,102 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
+      // Also pull ALL remaining school collections so Horarios, Cursos, Alumnos, Notas, Asistencia y RAT stay in sync on every click
+      let mergedCourses = current.courses;
+      let mergedStudents = current.students;
+      let mergedSchedule = current.schedule;
+      let mergedActivities = current.activities;
+      let mergedGrades = current.grades;
+      let mergedAttendance = current.attendance;
+      let mergedAlerts = current.earlyAlerts ?? [];
+
+      try {
+        const [
+          coursesSnap,
+          studentsSnap,
+          slotsSnapFull,
+          activitiesSnap,
+          gradesSnap,
+          attendanceSnap,
+          alertsSnap,
+        ] = await Promise.all([
+          getDocs(query(collection(db, 'schools', uid, 'courses'), where('ownerId', '==', uid), limit(100))),
+          getDocs(query(collection(db, 'schools', uid, 'students'), where('ownerId', '==', uid), limit(200))),
+          getDocs(query(collection(db, 'schools', uid, 'scheduleSlots'), where('ownerId', '==', uid), limit(1000))),
+          getDocs(query(collection(db, 'schools', uid, 'activities'), where('ownerId', '==', uid), limit(200))),
+          getDocs(query(collection(db, 'schools', uid, 'grades'), where('ownerId', '==', uid), limit(400))),
+          getDocs(query(collection(db, 'schools', uid, 'attendance'), where('ownerId', '==', uid), limit(300))),
+          getDocs(query(collection(db, 'schools', uid, 'earlyAlerts'), where('ownerId', '==', uid), limit(200))),
+        ]);
+
+        const mergeKeepLocal = <T,>(cloudList: T[], localList: T[], getKey: (x: T) => string, deleted?: Set<string>): T[] => {
+          const map = new Map<string, T>();
+          for (const item of cloudList) {
+            const k = getKey(item);
+            if (deleted?.has(k)) continue;
+            map.set(k, item);
+          }
+          for (const item of localList) {
+            const k = getKey(item);
+            if (deleted?.has(k)) continue;
+            if (!map.has(k)) map.set(k, item);
+          }
+          return Array.from(map.values());
+        };
+
+        if (!coursesSnap.empty) {
+          const cloudCourses = coursesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Course, 'id'>) })) as Course[];
+          mergedCourses = mergeKeepLocal(cloudCourses, current.courses, (c) => c.id).sort((a, b) => a.order - b.order);
+        }
+        if (!studentsSnap.empty) {
+          const cloudStudents = studentsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Student, 'id'>) })) as Student[];
+          mergedStudents = mergeKeepLocal(cloudStudents, current.students, (s) => s.id);
+        }
+        if (!slotsSnapFull.empty) {
+          const cloudSlots = slotsSnapFull.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ScheduleSlot, 'id'>) })) as ScheduleSlot[];
+          mergedSchedule = mergeKeepLocal(cloudSlots, current.schedule, (s) => s.id, deletedSlotIdsRef.current);
+        }
+        if (!activitiesSnap.empty) {
+          const cloudActivities = activitiesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Activity, 'id'>) })) as Activity[];
+          mergedActivities = mergeKeepLocal(cloudActivities, current.activities, (a) => a.id);
+        }
+        if (!gradesSnap.empty) {
+          const cloudGrades = gradesSnap.docs.map((d) => d.data() as GradeEntry);
+          mergedGrades = mergeKeepLocal(cloudGrades, current.grades, (g) => `${g.studentId}_${g.activityId}`);
+        }
+        if (!attendanceSnap.empty) {
+          const cloudAttendance = attendanceSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AttendanceRecord, 'id'>) })) as AttendanceRecord[];
+          mergedAttendance = mergeKeepLocal(cloudAttendance, current.attendance, (a) => a.id);
+        }
+        if (!alertsSnap.empty) {
+          const cloudAlerts = alertsSnap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            const rawUpdated = raw.updatedAt;
+            let updatedAt = new Date().toISOString().slice(0, 10);
+            if (rawUpdated && typeof rawUpdated === 'object' && 'toDate' in rawUpdated && typeof (rawUpdated as { toDate?: unknown }).toDate === 'function') {
+              updatedAt = (rawUpdated as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+            } else if (typeof rawUpdated === 'string') {
+              updatedAt = rawUpdated;
+            }
+            return { ...raw, id: d.id, updatedAt } as EarlyAlertCase;
+          });
+          mergedAlerts = mergeKeepLocal(cloudAlerts, current.earlyAlerts ?? [], (a) => a.id);
+        }
+      } catch (pullErr) {
+        console.warn('Sincronización complementaria parcial:', pullErr);
+      }
+
       commitLocal((prev) => ({
         ...prev,
         teachers: mergedTeachers,
         subjects: mergedSubjects,
+        courses: mergedCourses,
+        students: mergedStudents,
+        schedule: mergedSchedule,
+        activities: mergedActivities,
+        grades: mergedGrades,
+        attendance: mergedAttendance,
+        earlyAlerts: mergedAlerts,
       }));
       if (cloudTeachers.length > 0 || pushedCount > 0) {
         setCloudHasData(true);
@@ -1917,6 +2009,115 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setCloudSyncing(false);
     }
   }, [firebaseUser, commitLocal, ensureSchoolRootDoc]);
+
+  // Real-time Firestore sync for Cronograma Institucional & Avisos de Secretaría
+  useEffect(() => {
+    if (!authReady || !firebaseUser?.emailVerified) return;
+    const uid = firebaseUser.uid;
+    const MODULES: Array<{ id: 'cronograma' | 'avisos'; storageKey: string; channelName: string }> = [
+      { id: 'cronograma', storageKey: 'khipuescolar_cronograma_v1', channelName: 'khipuescolar_cronograma_sync_v1' },
+      { id: 'avisos', storageKey: 'khipuescolar_avisos_secretaria_v1', channelName: 'khipuescolar_avisos_secretaria_sync_v1' },
+    ];
+    const unsubs: Array<() => void> = [];
+    const channels: BroadcastChannel[] = [];
+    const suppressPush = new Set<string>();
+
+    const pushModule = async (id: 'cronograma' | 'avisos', storageKey: string) => {
+      if (suppressPush.has(id)) return;
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (!raw || raw.length < 2 || raw.length > 250000) return;
+        const ref = doc(db, 'schools', uid, 'institutionalData', id);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, { kind: id, payload: raw, updatedAt: serverTimestamp() });
+        } else {
+          await setDoc(ref, {
+            kind: id,
+            payload: raw,
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.warn(`Sincronización pendiente (${id}):`, err);
+      }
+    };
+
+    for (const mod of MODULES) {
+      const ref = doc(db, 'schools', uid, 'institutionalData', mod.id);
+      unsubs.push(
+        onSnapshot(
+          ref,
+          (snap) => {
+            if (snap.exists()) {
+              const payload = (snap.data() as { payload?: string }).payload;
+              if (typeof payload === 'string' && payload.length >= 2) {
+                try {
+                  const localRaw = window.localStorage.getItem(mod.storageKey);
+                  if (localRaw !== payload) {
+                    suppressPush.add(mod.id);
+                    window.localStorage.setItem(mod.storageKey, payload);
+                    if (typeof BroadcastChannel !== 'undefined') {
+                      const ch = new BroadcastChannel(mod.channelName);
+                      try {
+                        const parsed = JSON.parse(payload);
+                        if (mod.id === 'cronograma' && Array.isArray(parsed)) {
+                          ch.postMessage({ type: 'UPDATED', events: parsed });
+                        } else if (mod.id === 'avisos' && Array.isArray(parsed)) {
+                          ch.postMessage({ type: 'NOTICES_UPDATED', notices: parsed });
+                        }
+                      } catch {
+                        // ignore parse error
+                      }
+                      ch.close();
+                    }
+                    try {
+                      window.dispatchEvent(new StorageEvent('storage', { key: mod.storageKey, newValue: payload }));
+                    } catch {
+                      // ignore restricted StorageEvent constructor
+                    }
+                    window.setTimeout(() => suppressPush.delete(mod.id), 300);
+                  }
+                } catch {
+                  suppressPush.delete(mod.id);
+                }
+              }
+            } else {
+              void pushModule(mod.id, mod.storageKey);
+            }
+          },
+          () => {
+            // silent when offline
+          }
+        )
+      );
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel(mod.channelName);
+        ch.onmessage = () => {
+          void pushModule(mod.id, mod.storageKey);
+        };
+        channels.push(ch);
+      }
+    }
+
+    const handleLocalInstitutionalSave = (ev: Event) => {
+      const storageKey = (ev as CustomEvent<{ storageKey?: string }>).detail?.storageKey;
+      const mod = MODULES.find((m) => m.storageKey === storageKey);
+      if (mod) {
+        void pushModule(mod.id, mod.storageKey);
+      }
+    };
+    window.addEventListener('khipu_institutional_local_save', handleLocalInstitutionalSave);
+
+    return () => {
+      unsubs.forEach((u) => u());
+      channels.forEach((c) => c.close());
+      window.removeEventListener('khipu_institutional_local_save', handleLocalInstitutionalSave);
+    };
+  }, [authReady, firebaseUser]);
 
   // One-time automatic backfill: when signed in on a browser that already has local-only records
   // (e.g. teachers/subjects/schedule saved before cloud sync), push ONLY missing records to Firestore.
@@ -2024,10 +2225,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             },
           });
         }
-        // Only backfill missing subjects/slots automatically when this browser also has custom teachers
-        // OR when Firestore has zero subjects/slots (never overwrite an existing cloud setup from a fresh PC).
+        // Only backfill missing subjects automatically when this browser also has custom teachers
+        // OR when Firestore has zero subjects. Always backfill missing user-created schedule slots
+        // because initial seed data has zero schedule slots.
         const canPushSubjects = missingTeachers.length > 0 || cloudSubjectIds.size === 0;
-        const canPushSlots = missingTeachers.length > 0 || cloudSlotIds.size === 0;
+        const canPushSlots = missingSlots.length > 0;
 
         if (canPushSubjects) {
           for (const s of missingSubjects) {

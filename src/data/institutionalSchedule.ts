@@ -289,6 +289,11 @@ export function saveInstitutionalEvents(events: InstitutionalEvent[]): void {
   } catch {
     // Ignore BroadcastChannel errors in restricted contexts
   }
+  try {
+    window.dispatchEvent(new CustomEvent('khipu_institutional_local_save', { detail: { storageKey: STORAGE_KEY } }));
+  } catch {
+    // Ignore event errors
+  }
 }
 
 export function subscribeInstitutionalEvents(

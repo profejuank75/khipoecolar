@@ -49,6 +49,11 @@ export function saveInstitutionalNotices(notices: InstitutionalNotice[]): void {
   } catch {
     // Ignore BroadcastChannel errors
   }
+  try {
+    window.dispatchEvent(new CustomEvent('khipu_institutional_local_save', { detail: { storageKey: NOTICES_STORAGE_KEY } }));
+  } catch {
+    // Ignore event errors
+  }
 }
 
 export function subscribeInstitutionalNotices(
