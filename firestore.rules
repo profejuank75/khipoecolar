@@ -462,6 +462,26 @@ service cloud.firestore {
         data.createdAt is timestamp && data.updatedAt is timestamp;
     }
 
+    function isValidLeccionarioItem(data) {
+      return data.keys().hasAll(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.kind is string && data.kind in ['lesson', 'document', 'visit', 'config'] &&
+        data.payload is string && data.payload.size() >= 2 && data.payload.size() <= 50000 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 40 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitutionalData(data, dataId) {
+      return dataId in ['cronograma', 'avisos'] &&
+        data.keys().hasAll(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.kind is string && data.kind == dataId &&
+        data.payload is string && data.payload.size() >= 2 && data.payload.size() <= 250000 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
     // Bootstrapped Admins collection (read-only for self/admin)
     match /admins/{userId} {
       allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
@@ -475,6 +495,7 @@ service cloud.firestore {
       );
       allow list: if isVerified() && isOwnerOrAdmin(existing());
       allow create: if isVerified() && isValidId(schoolId) &&
+        (schoolId == request.auth.uid || isAdmin()) &&
         isValidSchool(incoming()) &&
         incoming().ownerId == request.auth.uid &&
         validCreateTimestamps(incoming());
@@ -706,20 +727,12 @@ service cloud.firestore {
         );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(itemId) &&
-          incoming().keys().hasAll(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().kind is string && incoming().kind in ['lesson', 'document', 'visit', 'config'] &&
-          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 50000 &&
-          incoming().updatedAtIso is string && incoming().updatedAtIso.size() <= 40 &&
+          isValidLeccionarioItem(incoming()) &&
           incoming().ownerId == request.auth.uid &&
           validCreateTimestamps(incoming()) &&
           isSchoolOwner(schoolId);
         allow update: if isVerified() && isValidId(itemId) &&
-          incoming().keys().hasAll(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['kind', 'payload', 'updatedAtIso', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().kind is string && incoming().kind in ['lesson', 'document', 'visit', 'config'] &&
-          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 50000 &&
-          incoming().updatedAtIso is string && incoming().updatedAtIso.size() <= 40 &&
+          isValidLeccionarioItem(incoming()) &&
           isSchoolOwner(schoolId) &&
           validUpdateImmutables() && (
             isAdmin() ||
@@ -734,22 +747,17 @@ service cloud.firestore {
         );
         allow list: if isVerified() && isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(dataId) &&
-          incoming().keys().hasAll(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().kind is string && incoming().kind in ['cronograma', 'avisos'] &&
-          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 250000 &&
+          isValidInstitutionalData(incoming(), dataId) &&
           incoming().ownerId == request.auth.uid &&
           validCreateTimestamps(incoming()) &&
           isSchoolOwner(schoolId);
         allow update: if isVerified() && isValidId(dataId) &&
-          incoming().keys().hasAll(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['kind', 'payload', 'ownerId', 'createdAt', 'updatedAt']) &&
-          incoming().kind is string && incoming().kind in ['cronograma', 'avisos'] &&
-          incoming().payload is string && incoming().payload.size() >= 2 && incoming().payload.size() <= 250000 &&
+          isValidInstitutionalData(incoming(), dataId) &&
+          incoming().kind == existing().kind &&
           isSchoolOwner(schoolId) &&
           validUpdateImmutables() && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'payload', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(dataId) && isOwnerOrAdmin(existing());
       }

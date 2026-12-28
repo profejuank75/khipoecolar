@@ -237,6 +237,33 @@
         "obsNota", "ppffNotifFinal", "deceResponsible", "directorArea", "authorityName",
         "consolidatedReport", "startDate", "endDate", "ownerId", "createdAt", "updatedAt"
       ]
+    },
+    "LeccionarioItem": {
+      "title": "LeccionarioItem",
+      "description": "Registro sincronizado del Leccionario Digital (clases, documentos, visitas áulicas o configuración).",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["lesson", "document", "visit", "config"] },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 50000 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "payload", "updatedAtIso", "ownerId", "createdAt", "updatedAt"]
+    },
+    "InstitutionalData": {
+      "title": "InstitutionalData",
+      "description": "Datos institucionales sincronizados (cronograma o avisos de secretaría).",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["cronograma", "avisos"] },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 250000 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "payload", "ownerId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -283,6 +310,14 @@
     "/schools/{schoolId}/earlyAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/EarlyAlert" },
       "description": "Expedientes de Ruta de Alerta Temprana y Refuerzo Pedagógico."
+    },
+    "/schools/{schoolId}/leccionarioItems/{itemId}": {
+      "schema": { "$ref": "#/entities/LeccionarioItem" },
+      "description": "Registros del Leccionario Digital (clases, documentos, visitas y configuración)."
+    },
+    "/schools/{schoolId}/institutionalData/{dataId}": {
+      "schema": { "$ref": "#/entities/InstitutionalData" },
+      "description": "Cronograma institucional y avisos de secretaría."
     }
   }
 }
