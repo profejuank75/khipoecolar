@@ -302,6 +302,8 @@ interface SchoolContextValue {
   cloudSyncing: boolean;
   emailPasswordDisabled: boolean;
   cedulaAccessProvisioning: boolean;
+  cedulaProvisionError: string | null;
+  cedulaProvisionFailedCount: number;
   pendingSyncCount: number;
   localSaveWarning: string | null;
   signInGoogle: () => Promise<User>;
@@ -736,6 +738,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [schoolMembersLoaded, setSchoolMembersLoaded] = useState(false);
   const [emailPasswordDisabled, setEmailPasswordDisabled] = useState(false);
   const [cedulaAccessProvisioning, setCedulaAccessProvisioning] = useState(false);
+  const [cedulaProvisionError, setCedulaProvisionError] = useState<string | null>(null);
+  const [cedulaProvisionFailedCount, setCedulaProvisionFailedCount] = useState(0);
   const canManageDirectory =
     !isSchoolMemberView ||
     memberRole === 'coordinador' ||
@@ -5546,12 +5550,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let alreadyActive = 0;
       let failed = 0;
       let operationNotAllowed = false;
+      let lastErrMsg: string | null = null;
 
       setCedulaAccessProvisioning(true);
+      setCedulaProvisionError(null);
       try {
         await ensureSchoolRootDoc(activeSchoolId, stateRef.current);
 
-        for (const t of sourceTeachers) {
+        for (let idx = 0; idx < sourceTeachers.length; idx += 1) {
+          const t = sourceTeachers[idx];
           const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
           if (cleanCedula.length !== 10) continue;
 
@@ -5573,7 +5580,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             continue;
           }
 
-          attemptedProvisionKeysRef.current.add(attemptKey);
+          if (sourceTeachers.length > 1 && idx > 0) {
+            await new Promise((resolve) => window.setTimeout(resolve, 120));
+          }
+
           const primaryRole: UserRole =
             t.roles.find((r) => r === 'coordinador' || r === 'rector' || r === 'secretaria') ??
             t.roles[0] ??
@@ -5658,9 +5668,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 });
               }
               await batch.commit();
+              attemptedProvisionKeysRef.current.add(attemptKey);
               forceProvisionCedulasRef.current.delete(cleanCedula);
               provisioned += 1;
             } else {
+              attemptedProvisionKeysRef.current.add(attemptKey);
               forceProvisionCedulasRef.current.delete(cleanCedula);
               alreadyActive += 1;
             }
@@ -5673,11 +5685,26 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               attemptedProvisionKeysRef.current.delete(attemptKey);
               break;
             }
+            attemptedProvisionKeysRef.current.delete(attemptKey);
             failed += 1;
+            lastErrMsg =
+              code === 'auth/too-many-requests'
+                ? 'Firebase limitó temporalmente las solicitudes. Espera unos segundos y pulsa "Accesos Cédula".'
+                : err instanceof Error
+                  ? `Error activando cédula ${cleanCedula}: ${err.message}`
+                  : `No se pudo activar la cédula ${cleanCedula}.`;
             console.warn('No se pudo activar acceso por cédula para', cleanCedula, err);
           }
         }
+      } catch (outerErr) {
+        failed += 1;
+        lastErrMsg =
+          outerErr instanceof Error
+            ? outerErr.message
+            : 'No se pudo inicializar el documento escolar para activar cédulas.';
       } finally {
+        setCedulaProvisionFailedCount(failed);
+        setCedulaProvisionError(lastErrMsg);
         setCedulaAccessProvisioning(false);
       }
 
@@ -5685,6 +5712,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [firebaseUser, activeSchoolId, ensureSchoolRootDoc]
   );
+
+  // Auto-retry teacher provisioning when returning to tab if Email/Password was previously disabled
+  useEffect(() => {
+    if (!emailPasswordDisabled || !firebaseUser?.emailVerified || !activeSchoolId || isSchoolMemberView) {
+      return;
+    }
+    const handleFocusRetry = () => {
+      if (document.visibilityState === 'hidden') return;
+      emailPasswordDisabledRef.current = false;
+      setEmailPasswordDisabled(false);
+      void provisionTeacherAccess(undefined, { force: true });
+    };
+    window.addEventListener('focus', handleFocusRetry);
+    document.addEventListener('visibilitychange', handleFocusRetry);
+    return () => {
+      window.removeEventListener('focus', handleFocusRetry);
+      document.removeEventListener('visibilitychange', handleFocusRetry);
+    };
+  }, [emailPasswordDisabled, firebaseUser, activeSchoolId, isSchoolMemberView, provisionTeacherAccess]);
 
   // Automatically provision cloud cédula access for any missing teacher when Coordinación/Admin is connected
   useEffect(() => {
@@ -5781,18 +5827,34 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       }
 
+      const isOffline =
+        typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      if (isOffline) {
+        const localFallback = findLocalMatch();
+        if (localFallback) {
+          setLocalSaveWarning(
+            'Sin conexión a internet: mostrando los datos guardados en este dispositivo.'
+          );
+          return { teacher: localFallback, mode: 'local' };
+        }
+        return {
+          teacher: null,
+          mode: 'local',
+          error: 'Sin conexión a internet para validar tu sesión en la nube.',
+        };
+      }
+
       try {
         const user = await signInWithCedulaCredentials(cleanCedula, cleanPass);
         const memSnap = await getDoc(doc(db, 'userMemberships', user.uid));
         if (!memSnap.exists()) {
           await signOutFirebase().catch(() => {});
-          const localFallback = findLocalMatch();
-          if (localFallback) return { teacher: localFallback, mode: 'local' };
           return {
             teacher: null,
             mode: 'local',
             error:
-              'Tu acceso en la nube aún no está vinculado a la institución. Pide a Coordinación abrir Carga Horaria conectado a la nube.',
+              'Tu acceso en la nube aún no está vinculado a la institución. Pide a Coordinación abrir Carga Horaria conectado a la nube y pulsar "Accesos Cédula".',
           };
         }
         const memData = memSnap.data() as {
@@ -5998,6 +6060,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           };
         });
 
+        setLocalSaveWarning(null);
         setActiveSchoolId(targetSchoolId);
         setIsSchoolMemberView(true);
         setMemberRole(memData.role ?? 'docente');
@@ -6025,20 +6088,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch (err) {
         const code = (err as { code?: string })?.code ?? '';
         if (code === 'auth/operation-not-allowed') {
-          const localFallback = findLocalMatch();
-          if (localFallback) {
-            return { teacher: localFallback, mode: 'local' };
-          }
           return {
             teacher: null,
             mode: 'local',
             error:
-              'El acceso directo por cédula requiere habilitar "Correo electrónico/contraseña" una sola vez en Firebase Console y sincronizar la nómina desde Coordinación.',
+              'El acceso directo por cédula requiere habilitar "Correo electrónico/contraseña" una sola vez en Firebase Console y activar las cédulas desde Coordinación.',
           };
         }
         if (code === 'auth/network-request-failed') {
           const localFallback = findLocalMatch();
           if (localFallback) {
+            setLocalSaveWarning(
+              'Sin conexión a internet: mostrando datos guardados localmente en este dispositivo.'
+            );
             return { teacher: localFallback, mode: 'local' };
           }
           return {
@@ -6054,17 +6116,26 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             error: 'Demasiados intentos seguidos. Espera un minuto antes de intentar nuevamente.',
           };
         }
-        const localFallback = findLocalMatch();
-        if (localFallback) {
-          return { teacher: localFallback, mode: 'local' };
+        if (
+          code === 'auth/user-not-found' ||
+          code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password'
+        ) {
+          return {
+            teacher: null,
+            mode: 'local',
+            error:
+              'Tu acceso en la nube con cédula aún no está activo o la contraseña no coincide. Pide a Coordinación abrir Carga Horaria conectado a la nube para activar "Accesos Cédula".',
+          };
         }
+        await signOutFirebase().catch(() => {});
         return {
           teacher: null,
           mode: 'local',
           error:
-            code === 'auth/user-not-found'
-              ? 'Cédula o clave incorrectas, o el acceso aún no ha sido sincronizado desde Coordinación.'
-              : 'Número de cédula o clave incorrectos. Verifica tus credenciales.',
+            code === 'permission-denied'
+              ? 'Firebase rechazó la lectura de tus datos escolares (permission-denied). Pide a Coordinación verificar tu estado en "Personal Activo".'
+              : `No se pudo descargar tu jornada desde Firebase (${code || 'error de sincronización'}). Intenta nuevamente.`,
         };
       }
     },
@@ -6093,6 +6164,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         cloudSyncing,
         emailPasswordDisabled,
         cedulaAccessProvisioning,
+        cedulaProvisionError,
+        cedulaProvisionFailedCount,
         pendingSyncCount,
         localSaveWarning,
         signInGoogle: signInWithGooglePopup,

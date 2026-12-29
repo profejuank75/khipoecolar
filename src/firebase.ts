@@ -278,8 +278,13 @@ export function describeAuthError(error: unknown): string {
       return 'Se cerró la ventana de inicio de sesión con Google antes de completar. Intenta nuevamente para activar el guardado automático.';
     case 'auth/cancelled-popup-request':
       return 'Ya había una solicitud de inicio de sesión en curso. Espera un segundo e intenta de nuevo.';
-    case 'auth/unauthorized-domain':
-      return 'Este dominio aún no está autorizado en Firebase Authentication. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains para activar el guardado automático en la nube en este sitio.';
+    case 'auth/unauthorized-domain': {
+      const host =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'este dominio';
+      return `El dominio "${host}" aún no está autorizado para Google Sign-In en Firebase Authentication. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains, o ingresa con tu correo institucional / cédula sin ventana Google.`;
+    }
     case 'auth/operation-not-supported-in-this-environment':
       return 'Este navegador no admite ventanas emergentes de Google. Usa el acceso con Correo y Clave o abre la app en Chrome/Edge actualizado.';
     case 'auth/network-request-failed':

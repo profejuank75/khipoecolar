@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Cloud,
+  Copy,
   Download,
   FileSpreadsheet,
   GraduationCap,
@@ -201,6 +202,8 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     cloudSyncing,
     emailPasswordDisabled,
     cedulaAccessProvisioning,
+    cedulaProvisionError,
+    cedulaProvisionFailedCount,
     firebaseUser,
     isSchoolMemberView,
     canManageDirectory,
@@ -246,11 +249,14 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     type: 'success' | 'error';
     text: string;
     canTryRedirect?: boolean;
+    unauthorizedHost?: string;
   } | null>(null);
   const [cloudInlineStatus, setCloudInlineStatus] = useState<{
     type: 'success' | 'error';
     text: string;
+    unauthorizedHost?: string;
   } | null>(null);
+  const [copiedDomainHost, setCopiedDomainHost] = useState(false);
 
   // Pending workload edits per subjectId (allows editing and explicitly clicking "Guardar Carga Horaria")
   const [pendingEdits, setPendingEdits] = useState<
@@ -528,14 +534,29 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       const text = describeAuthError(err);
+      const unauthorizedHost =
+        code === 'auth/unauthorized-domain' && typeof window !== 'undefined'
+          ? window.location.hostname
+          : undefined;
       setStatusMessage({
         type: 'error',
         text,
         canTryRedirect: code === 'auth/popup-blocked' && isStandaloneWindow(),
+        unauthorizedHost,
       });
-      setCloudInlineStatus({ type: 'error', text });
+      setCloudInlineStatus({ type: 'error', text, unauthorizedHost });
     } finally {
       setConnectingCloud(false);
+    }
+  };
+
+  const handleCopyHost = async (host: string) => {
+    try {
+      await navigator.clipboard.writeText(host);
+      setCopiedDomainHost(true);
+      window.setTimeout(() => setCopiedDomainHost(false), 2500);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -1222,6 +1243,18 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
             <span>{statusMessage.text}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {statusMessage.unauthorizedHost && (
+              <button
+                type="button"
+                onClick={() => void handleCopyHost(statusMessage.unauthorizedHost!)}
+                className="px-3 py-1.5 text-xs font-semibold text-rose-800 bg-white border border-rose-300 hover:bg-rose-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>
+                  {copiedDomainHost ? 'Dominio copiado' : `Copiar dominio (${statusMessage.unauthorizedHost})`}
+                </span>
+              </button>
+            )}
             {statusMessage.canTryRedirect && (
               <button
                 type="button"
@@ -1802,13 +1835,13 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
 
         {(cloudConnected || cloudInlineStatus) && (
           <div
-            className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+            className={`px-3 py-2 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
               cloudInlineStatus?.type === 'error'
                 ? 'bg-rose-50 border-rose-200 text-rose-800'
                 : 'bg-slate-50 border-slate-200 text-slate-700'
             }`}
           >
-            <span>
+            <span className="flex-1 min-w-[220px]">
               {cloudInlineStatus ? (
                 cloudInlineStatus.text
               ) : (
@@ -1820,18 +1853,81 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                 </>
               )}
             </span>
-            {cloudInlineStatus && (
-              <button
-                type="button"
-                onClick={() => setCloudInlineStatus(null)}
-                className="text-slate-400 hover:text-slate-700 shrink-0"
-                aria-label="Cerrar estado"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {cloudInlineStatus?.unauthorizedHost && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyHost(cloudInlineStatus.unauthorizedHost!)}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-rose-800 bg-white border border-rose-300 hover:bg-rose-100 rounded-md inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>{copiedDomainHost ? 'Copiado' : 'Copiar dominio'}</span>
+                </button>
+              )}
+              {cloudInlineStatus && (
+                <button
+                  type="button"
+                  onClick={() => setCloudInlineStatus(null)}
+                  className="text-slate-400 hover:text-slate-700 shrink-0"
+                  aria-label="Cerrar estado"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         )}
+
+        {cloudConnected &&
+          !isSchoolMemberView &&
+          !emailPasswordDisabled &&
+          (cedulaProvisionError ||
+            cedulaProvisionFailedCount > 0 ||
+            (!cedulaAccessProvisioning && cedulaProvisionedCount < state.teachers.length)) && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">
+                    {cedulaProvisionError
+                      ? 'Hubo un problema al activar algunos accesos por cédula'
+                      : `Faltan ${Math.max(
+                          0,
+                          state.teachers.length - cedulaProvisionedCount
+                        )} docente(s) por activar acceso directo con cédula`}
+                  </p>
+                  <p className="text-amber-900">
+                    {cedulaProvisionError ??
+                      `Actualmente hay ${cedulaProvisionedCount} de ${state.teachers.length} perfiles activos en la nube. Pulsa "Activar cédulas faltantes" para que todos los docentes carguen su horario desde cualquier navegador o celular.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={cedulaAccessProvisioning}
+                onClick={async () => {
+                  const res = await provisionTeacherAccess(undefined, { force: true });
+                  if (!res.operationNotAllowed) {
+                    setCloudInlineStatus({
+                      type: res.failed > 0 ? 'error' : 'success',
+                      text:
+                        res.failed > 0
+                          ? `Se activaron ${res.provisioned + res.alreadyActive} cédula(s), pero ${res.failed} fallaron. Intenta de nuevo en unos segundos.`
+                          : `Accesos por cédula activos (${res.provisioned} nuevos, ${res.alreadyActive} activos).`,
+                    });
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${cedulaAccessProvisioning ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {cedulaAccessProvisioning ? 'Activando...' : 'Activar cédulas faltantes'}
+                </span>
+              </button>
+            </div>
+          )}
 
         {cloudConnected && !isSchoolMemberView && emailPasswordDisabled && (
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">

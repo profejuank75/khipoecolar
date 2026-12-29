@@ -417,6 +417,16 @@ const PlatformWorkspace: React.FC = () => {
                       : 'Conectar Nube (Auto-guardado)'}
                   </span>
                 </button>
+              ) : !firebaseUser ? (
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  title="Cierra esta sesión local e ingresa con tu cédula para descargar tus cursos y horario desde la nube"
+                  className="px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Sesión local · Actualizar con Cédula</span>
+                </button>
               ) : pendingSyncCount > 0 ? (
                 <span className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
                   {pendingSyncCount} cambio(s) en espera
