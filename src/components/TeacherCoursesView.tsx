@@ -39,6 +39,45 @@ import {
   saveInstitutionalEvents,
   subscribeInstitutionalEvents,
 } from '../data/institutionalSchedule';
+import {
+  InstitutionalNotice,
+  loadInstitutionalNotices,
+  subscribeInstitutionalNotices,
+} from '../data/institutionalNotices';
+
+const NOTIFICATION_TTL_MS = 48 * 60 * 60 * 1000;
+
+function parseNotificationTimestamp(raw?: string): { ms: number; hasTime: boolean } | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    const [, y, m, d] = dateOnly;
+    return {
+      ms: new Date(Number(y), Number(m) - 1, Number(d), 0, 0, 0, 0).getTime(),
+      hasTime: false,
+    };
+  }
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return null;
+  return { ms: parsed, hasTime: trimmed.includes('T') || /\d{2}:\d{2}/.test(trimmed) };
+}
+
+function formatNotificationDateLabel(ms: number, hasTime: boolean): string {
+  const d = new Date(ms);
+  const datePart = d.toLocaleDateString('es-EC', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  if (!hasTime) return datePart;
+  const timePart = d.toLocaleTimeString('es-EC', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${datePart} · ${timePart}`;
+}
 
 interface TeacherCoursesViewProps {
   teacher: TeacherProfile;
@@ -101,6 +140,10 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   const [institutionalEvents, setInstitutionalEvents] = useState<InstitutionalEvent[]>(() =>
     loadInstitutionalEvents()
   );
+  const [institutionalNotices, setInstitutionalNotices] = useState<InstitutionalNotice[]>(() =>
+    loadInstitutionalNotices()
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
   const [showNormativaModal, setShowNormativaModal] = useState(false);
   const [openHeaderPanel, setOpenHeaderPanel] = useState<'notifications' | 'pending_work' | null>(null);
@@ -136,9 +179,20 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   }, [seenStorageKey]);
 
   useEffect(() => {
-    return subscribeInstitutionalEvents((updated) => {
+    const unsubEvents = subscribeInstitutionalEvents((updated) => {
       setInstitutionalEvents(updated);
     });
+    const unsubNotices = subscribeInstitutionalNotices((updated) => {
+      setInstitutionalNotices(updated);
+    });
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => {
+      unsubEvents();
+      unsubNotices();
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -293,24 +347,23 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
       );
     });
 
-  // Real notifications for the Bell button: institutional calendar milestones (next 14 days),
-  // pending parent justifications, active RAT cases needing attention, and recent institutional events
+  // Real notifications for the Bell button:
+  // Every alert expires strictly 48 hours after it is generated and is sorted newest-to-oldest.
   const institutionalNotifications = useMemo(() => {
     const todayIso = calendarGridData.todayIso;
-    const horizonDate = new Date();
-    horizonDate.setDate(horizonDate.getDate() + 14);
-    const horizonIso = formatDateISO(
-      horizonDate.getFullYear(),
-      horizonDate.getMonth(),
-      horizonDate.getDate()
-    );
+    const isActiveWithin48Hours = (ms: number | null | undefined): ms is number => {
+      if (ms === null || ms === undefined || Number.isNaN(ms)) return false;
+      const ageMs = nowMs - ms;
+      return ageMs >= -5 * 60 * 1000 && ageMs <= NOTIFICATION_TTL_MS;
+    };
 
     const items: Array<{
       id: string;
-      kind: 'cronograma' | 'justificacion' | 'rat' | 'evento';
+      kind: 'cronograma' | 'justificacion' | 'rat' | 'evento' | 'aviso';
       title: string;
       detail: string;
       dateLabel: string;
+      timestampMs: number;
       actionLabel: string;
       onAction: () => void;
     }> = [];
@@ -323,8 +376,10 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
           a.justificationStatus === 'pendiente' &&
           (teacherCourseIds.has(a.courseId) || teacher.tutorCourseId === a.courseId)
       )
-      .slice(0, 5)
       .forEach((a) => {
+        const parsed =
+          parseNotificationTimestamp(a.updatedAt) ?? parseNotificationTimestamp(a.date);
+        if (!parsed || !isActiveWithin48Hours(parsed.ms)) return;
         const st = state.students.find((s) => s.id === a.studentId);
         const crs = state.courses.find((c) => c.id === a.courseId);
         items.push({
@@ -332,7 +387,8 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
           kind: 'justificacion',
           title: `Justificación pendiente · ${st?.fullName ?? 'Estudiante'}`,
           detail: `${crs?.shortName ?? ''} · "${a.justificationRequest}"`,
-          dateLabel: a.date,
+          dateLabel: formatNotificationDateLabel(parsed.ms, parsed.hasTime),
+          timestampMs: parsed.ms,
           actionLabel: 'Revisar',
           onAction: () => {
             setOpenHeaderPanel(null);
@@ -341,15 +397,19 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
         });
       });
 
-    // 2. Active RAT cases in teacher's subjects needing guardian notice or final score
+    // 2. Active RAT cases in teacher's subjects needing guardian notice or reinforcement
     (state.earlyAlerts ?? [])
       .filter(
         (al) =>
           (teacherSubjectIds.has(al.subjectId) || teacher.tutorCourseId === al.courseId) &&
           (!al.notifGuardian || al.finalScore === null)
       )
-      .slice(0, 5)
       .forEach((al) => {
+        const parsed =
+          parseNotificationTimestamp(al.reportEmittedAt) ??
+          parseNotificationTimestamp(al.updatedAt) ??
+          parseNotificationTimestamp(al.startDate);
+        if (!parsed || !isActiveWithin48Hours(parsed.ms)) return;
         const st = state.students.find((s) => s.id === al.studentId);
         const subj = state.subjects.find((s) => s.id === al.subjectId);
         items.push({
@@ -359,7 +419,8 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
           detail: `${subj?.name ?? 'Asignatura'} · Nota ${al.initialScore.toFixed(2)} (${
             !al.notifGuardian ? 'Pendiente notificar PPFF' : 'Refuerzo en curso'
           })`,
-          dateLabel: al.updatedAt,
+          dateLabel: formatNotificationDateLabel(parsed.ms, parsed.hasTime),
+          timestampMs: parsed.ms,
           actionLabel: 'Abrir RAT',
           onAction: () => {
             setOpenHeaderPanel(null);
@@ -368,41 +429,66 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
         });
       });
 
-    // 3. Upcoming institutional calendar milestones (today to +14 days)
-    institutionalEvents
-      .filter((ev) => ev.date >= todayIso && ev.date <= horizonIso)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(0, 6)
-      .forEach((ev) => {
-        items.push({
-          id: `cal-${ev.id}`,
-          kind: 'cronograma',
-          title: `${ev.category}: ${ev.title}`,
-          detail: ev.date === todayIso ? 'Hito institucional programado para hoy' : 'Próximo hito del cronograma institucional',
-          dateLabel: ev.date,
-          actionLabel: 'Ver fecha',
-          onAction: () => {
-            setOpenHeaderPanel(null);
-            setSelectedCalendarDate(ev.date);
-          },
-        });
+    // 3. Institutional calendar milestones active for today/past 48h (expire 48h after their start date)
+    institutionalEvents.forEach((ev) => {
+      const parsed = parseNotificationTimestamp(ev.date);
+      if (!parsed || !isActiveWithin48Hours(parsed.ms)) return;
+      items.push({
+        id: `cal-${ev.id}`,
+        kind: 'cronograma',
+        title: `${ev.category}: ${ev.title}`,
+        detail:
+          ev.date === todayIso
+            ? 'Hito institucional programado para hoy'
+            : 'Hito reciente del cronograma institucional',
+        dateLabel: formatNotificationDateLabel(parsed.ms, false),
+        timestampMs: parsed.ms,
+        actionLabel: 'Ver fecha',
+        onAction: () => {
+          setOpenHeaderPanel(null);
+          setSelectedCalendarDate(ev.date);
+        },
       });
+    });
 
-    // 4. Recent institutional/cloud sync notices matching teacher courses or general announcements
-    state.realtimeEvents.slice(0, 6).forEach((rt) => {
+    // 4. Institutional Secretaría notices generated within the last 48h
+    institutionalNotices.forEach((notice) => {
+      const parsed =
+        parseNotificationTimestamp(notice.createdAt) ?? parseNotificationTimestamp(notice.date);
+      if (!parsed || !isActiveWithin48Hours(parsed.ms)) return;
+      items.push({
+        id: `notice-${notice.id}`,
+        kind: 'aviso',
+        title: `${notice.priority === 'urgente' ? 'Aviso urgente: ' : ''}${notice.title}`,
+        detail: `${notice.authorRole || notice.authorName} · ${notice.body}`,
+        dateLabel: formatNotificationDateLabel(parsed.ms, parsed.hasTime),
+        timestampMs: parsed.ms,
+        actionLabel: 'Ver fecha',
+        onAction: () => {
+          setOpenHeaderPanel(null);
+          setSelectedCalendarDate(notice.date || todayIso);
+        },
+      });
+    });
+
+    // 5. Recent institutional/cloud sync events matching teacher courses or general announcements
+    state.realtimeEvents.forEach((rt) => {
       const relevant =
         !rt.courseId ||
         rt.courseId === 'all' ||
         teacherCourseIds.has(rt.courseId) ||
         teacher.tutorCourseId === rt.courseId;
       if (!relevant) return;
+      const parsed = parseNotificationTimestamp(rt.timestamp);
+      if (!parsed || !isActiveWithin48Hours(parsed.ms)) return;
       const crs = state.courses.find((c) => c.id === rt.courseId);
       items.push({
         id: `rt-${rt.id}`,
         kind: 'evento',
         title: rt.title,
         detail: `${crs?.shortName ?? 'Institucional'} · ${rt.detail}`,
-        dateLabel: (rt.timestamp ?? '').slice(0, 10) || todayIso,
+        dateLabel: formatNotificationDateLabel(parsed.ms, parsed.hasTime),
+        timestampMs: parsed.ms,
         actionLabel: 'Ir',
         onAction: () => {
           setOpenHeaderPanel(null);
@@ -421,9 +507,10 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
       });
     });
 
-    return items;
+    return items.sort((a, b) => b.timestampMs - a.timestampMs);
   }, [
     calendarGridData.todayIso,
+    nowMs,
     state.attendance,
     state.students,
     state.courses,
@@ -431,6 +518,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
     state.subjects,
     state.realtimeEvents,
     institutionalEvents,
+    institutionalNotices,
     teacherCourseIds,
     teacherSubjectIds,
     teacher.tutorCourseId,
@@ -1058,7 +1146,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
                     Notificaciones Institucionales
                   </h4>
                   <p className="text-[11px] text-slate-500">
-                    Cronograma, justificaciones y avisos recientes
+                    De la más actual a la anterior · Caducan a las 48 h
                   </p>
                 </div>
                 <button

@@ -105,11 +105,17 @@ export const MobileParentStudentApp: React.FC<MobileParentStudentAppProps> = ({
     ).length,
   };
 
-  const studentEvents = state.realtimeEvents.filter(
-    (e) =>
-      e.courseId === student?.courseId &&
-      (e.targetStudentId === 'all' || e.targetStudentId === student?.id)
-  );
+  const fortyEightHoursAgoMs = Date.now() - 48 * 60 * 60 * 1000;
+  const studentEvents = state.realtimeEvents
+    .filter((e) => {
+      const matchesTarget =
+        e.courseId === student?.courseId &&
+        (e.targetStudentId === 'all' || e.targetStudentId === student?.id);
+      if (!matchesTarget) return false;
+      const ts = Date.parse(e.timestamp);
+      return !Number.isNaN(ts) && ts >= fortyEightHoursAgoMs;
+    })
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
 
   const daySlots = state.schedule
     .filter((sl) => sl.courseId === student?.courseId && sl.day === selectedDay)
