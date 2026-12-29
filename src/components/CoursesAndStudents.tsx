@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Pencil, Plus, Search, Smartphone, UserPlus, BookPlus } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import { Avatar } from './Avatar';
+import { SubjectSvgIcon } from './CourseSvgCover';
 import { computeStudentOverallAverage } from '../utils/evaluation';
 import { Student } from '../types/education';
 
@@ -137,7 +138,25 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
     const matchedTeacher = state.teachers.find((t) =>
       t.fullName.toLowerCase().includes(subTeacher.trim().toLowerCase())
     );
-    const lowerSub = subName.trim().toLowerCase();
+    const lowerSub = subName
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    const illustrationType = lowerSub.includes('comput')
+      ? 'computacion'
+      : lowerSub.includes('robot') || lowerSub.includes('mecatr')
+        ? 'robotica'
+        : lowerSub.includes('mat')
+          ? 'matematica'
+          : lowerSub.includes('leng') || lowerSub.includes('ingl') || lowerSub.includes('lectur')
+            ? 'lengua'
+            : lowerSub.includes('cienc') ||
+                lowerSub.includes('quim') ||
+                lowerSub.includes('biol') ||
+                (lowerSub.includes('fisic') && !lowerSub.includes('educ'))
+              ? 'ciencias'
+              : 'general';
     addSubject({
       courseId: selectedCourse.id,
       name: subName.trim(),
@@ -146,11 +165,7 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
       teacherName: matchedTeacher?.fullName ?? subTeacher.trim(),
       weeklyHours: Math.max(1, Math.min(10, Number(subHours) || 4)),
       accentColor: '#1d4ed8',
-      illustrationType: lowerSub.includes('comput')
-        ? 'computacion'
-        : lowerSub.includes('robot')
-          ? 'robotica'
-          : 'general',
+      illustrationType,
     });
     setSubName('');
     setSubCode('');
@@ -674,7 +689,17 @@ export const CoursesAndStudents: React.FC<CoursesAndStudentsProps> = ({
                         <td className="py-3 pr-4 font-mono text-xs font-semibold text-slate-600">
                           {sub.shortCode}
                         </td>
-                        <td className="py-3 pr-4 font-medium text-slate-900">{sub.name}</td>
+                        <td className="py-3 pr-4 font-medium text-slate-900">
+                          <div className="flex items-center gap-2.5">
+                            <SubjectSvgIcon
+                              size="sm"
+                              illustrationType={sub.illustrationType}
+                              subjectTitle={sub.name}
+                              courseOrder={selectedCourse.order}
+                            />
+                            <span>{sub.name}</span>
+                          </div>
+                        </td>
                         <td className="py-3 pr-4 text-slate-700">{sub.teacherName}</td>
                         <td className="py-3 text-right font-mono text-slate-900 tabular-nums">
                           {sub.weeklyHours} horas

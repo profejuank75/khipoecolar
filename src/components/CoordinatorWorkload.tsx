@@ -47,6 +47,7 @@ import {
   signInWithGoogleRedirect,
 } from '../firebase';
 import { Avatar } from './Avatar';
+import { SubjectSvgIcon } from './CourseSvgCover';
 import { MieeConfigPanel } from './MieeConfigPanel';
 import { MinEducNormativaModal } from './MinEducNormativaModal';
 import { AuthorizedStaffModal } from './AuthorizedStaffModal';
@@ -149,12 +150,20 @@ const WeeklyHoursControl: React.FC<WeeklyHoursControlProps> = ({ value, onChange
 };
 
 function inferIllustration(name: string): SubjectIllustrationType {
-  const lower = name.toLowerCase();
-  if (lower.includes('comput')) return 'computacion';
+  const lower = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (lower.includes('comput') || lower.includes('informatic')) return 'computacion';
   if (lower.includes('robot') || lower.includes('mecatr')) return 'robotica';
   if (lower.includes('mat')) return 'matematica';
-  if (lower.includes('leng') || lower.includes('ingl')) return 'lengua';
-  if (lower.includes('cienc') || lower.includes('fis') || lower.includes('quim') || lower.includes('biol')) {
+  if (lower.includes('leng') || lower.includes('ingl') || lower.includes('lectur')) return 'lengua';
+  if (
+    lower.includes('cienc') ||
+    lower.includes('quim') ||
+    lower.includes('biol') ||
+    (lower.includes('fisic') && !lower.includes('educ'))
+  ) {
     return 'ciencias';
   }
   return 'general';
@@ -1568,18 +1577,28 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Asignatura</label>
-            <select
-              value={aSubName}
-              onChange={(e) => setASubName(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-            >
-              {subjectOptions.map((subj) => (
-                <option key={subj} value={subj}>
-                  {subj}
-                </option>
-              ))}
-              <option value="__custom__">Otra asignatura (escribir)</option>
-            </select>
+            <div className="flex items-center gap-2">
+              <SubjectSvgIcon
+                size="sm"
+                subjectTitle={aSubName === '__custom__' ? aCustomSubName || 'Asignatura' : aSubName}
+                illustrationType={inferIllustration(
+                  aSubName === '__custom__' ? aCustomSubName || 'Asignatura' : aSubName
+                )}
+                courseOrder={orderedCourses.find((c) => c.id === aCourseId)?.order ?? 1}
+              />
+              <select
+                value={aSubName}
+                onChange={(e) => setASubName(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                {subjectOptions.map((subj) => (
+                  <option key={subj} value={subj}>
+                    {subj}
+                  </option>
+                ))}
+                <option value="__custom__">Otra asignatura (escribir)</option>
+              </select>
+            </div>
             {aSubName === '__custom__' && (
               <input
                 type="text"
@@ -1917,11 +1936,36 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="pt-1 flex items-center justify-between text-xs tabular-nums">
-                  <span className={isSelected ? 'text-slate-300' : 'text-slate-600'}>
-                    {subs.length} cursos
-                  </span>
-                  <span className="font-mono font-semibold">{totalHours} h/sem</span>
+                <div className="pt-1 flex items-center justify-between gap-2 text-xs tabular-nums">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {subs.length > 0 && (
+                      <div className="flex items-center -space-x-1 shrink-0">
+                        {Array.from(new Map(subs.map((s) => [s.name, s])).values())
+                          .slice(0, 3)
+                          .map((subItem) => {
+                            const crs = state.courses.find((c) => c.id === subItem.courseId);
+                            return (
+                              <SubjectSvgIcon
+                                key={subItem.id}
+                                size="xs"
+                                subjectTitle={subItem.name}
+                                illustrationType={subItem.illustrationType}
+                                courseOrder={crs?.order ?? 1}
+                                className={
+                                  isSelected
+                                    ? 'ring-1 ring-slate-900'
+                                    : 'ring-1 ring-white'
+                                }
+                              />
+                            );
+                          })}
+                      </div>
+                    )}
+                    <span className={`truncate ${isSelected ? 'text-slate-300' : 'text-slate-600'}`}>
+                      {subs.length} cursos
+                    </span>
+                  </div>
+                  <span className="font-mono font-semibold shrink-0">{totalHours} h/sem</span>
                 </div>
               </button>
             );
@@ -2025,18 +2069,34 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Nombre de la Asignatura
                   </label>
-                  <select
-                    value={quickNewSubName}
-                    onChange={(e) => setQuickNewSubName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                  >
-                    {subjectOptions.map((subj) => (
-                      <option key={subj} value={subj}>
-                        {subj}
-                      </option>
-                    ))}
-                    <option value="__custom__">Otra asignatura (escribir)</option>
-                  </select>
+                  <div className="flex items-center gap-2">
+                    <SubjectSvgIcon
+                      size="sm"
+                      subjectTitle={
+                        quickNewSubName === '__custom__'
+                          ? quickCustomSubName || 'Asignatura'
+                          : quickNewSubName
+                      }
+                      illustrationType={inferIllustration(
+                        quickNewSubName === '__custom__'
+                          ? quickCustomSubName || 'Asignatura'
+                          : quickNewSubName
+                      )}
+                      courseOrder={orderedCourses.find((c) => c.id === quickCourseId)?.order ?? 1}
+                    />
+                    <select
+                      value={quickNewSubName}
+                      onChange={(e) => setQuickNewSubName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {subjectOptions.map((subj) => (
+                        <option key={subj} value={subj}>
+                          {subj}
+                        </option>
+                      ))}
+                      <option value="__custom__">Otra asignatura (escribir)</option>
+                    </select>
+                  </div>
                   {quickNewSubName === '__custom__' && (
                     <input
                       type="text"
@@ -2052,21 +2112,36 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Materia del Curso
                   </label>
-                  <select
-                    value={quickExistingSubId}
-                    onChange={(e) => setQuickExistingSubId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                  >
-                    {subjectsForQuickCourse.length === 0 ? (
-                      <option value="">Sin materias en este curso aún</option>
-                    ) : (
-                      subjectsForQuickCourse.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} (Actual: {s.teacherName})
-                        </option>
-                      ))
-                    )}
-                  </select>
+                  <div className="flex items-center gap-2">
+                    {(() => {
+                      const activeQuickSub = subjectsForQuickCourse.find(
+                        (s) => s.id === quickExistingSubId
+                      );
+                      return (
+                        <SubjectSvgIcon
+                          size="sm"
+                          subjectTitle={activeQuickSub?.name ?? 'Asignatura'}
+                          illustrationType={activeQuickSub?.illustrationType ?? 'general'}
+                          courseOrder={orderedCourses.find((c) => c.id === quickCourseId)?.order ?? 1}
+                        />
+                      );
+                    })()}
+                    <select
+                      value={quickExistingSubId}
+                      onChange={(e) => setQuickExistingSubId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {subjectsForQuickCourse.length === 0 ? (
+                        <option value="">Sin materias en este curso aún</option>
+                      ) : (
+                        subjectsForQuickCourse.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} (Actual: {s.teacherName})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -2218,8 +2293,18 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                         <div className="text-xs text-slate-500">{course.level}</div>
                       </td>
                       <td className="py-2.5 px-4">
-                        <div className="font-medium text-slate-900">{sub.name}</div>
-                        <div className="text-xs font-mono text-slate-400">{sub.shortCode}</div>
+                        <div className="flex items-center gap-2.5">
+                          <SubjectSvgIcon
+                            size="md"
+                            illustrationType={sub.illustrationType}
+                            subjectTitle={sub.name}
+                            courseOrder={course.order}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-medium text-slate-900 truncate">{sub.name}</div>
+                            <div className="text-xs font-mono text-slate-400">{sub.shortCode}</div>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-2.5 px-4">
                         <select

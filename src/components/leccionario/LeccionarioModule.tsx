@@ -724,7 +724,6 @@ export const LeccionarioModule: React.FC<LeccionarioModuleProps> = ({
                                   </div>
                                   <div className="text-[11px] opacity-80 truncate">
                                     {subject?.name ?? subject?.shortCode}
-                                    {slot.room ? ` · ${slot.room}` : ''}
                                     {lesson?.isReplacement ? ' · Reemp.' : ''}
                                   </div>
                                 </button>

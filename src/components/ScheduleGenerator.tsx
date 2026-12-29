@@ -13,6 +13,7 @@ import {
   canViewAllAcademicRecords,
   isManagementRole,
 } from '../types/education';
+import { SubjectSvgIcon } from './CourseSvgCover';
 
 interface ScheduleGeneratorProps {
   currentTeacher?: TeacherProfile;
@@ -136,7 +137,7 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
           if (!slot) return 'Libre';
           const subj = state.subjects.find((sub) => sub.id === slot.subjectId);
           const crs = state.courses.find((c) => c.id === slot.courseId);
-          return `${crs?.shortName ?? ''} · ${subj?.name ?? ''} (${slot.room})`;
+          return `${crs?.shortName ?? ''} · ${subj?.name ?? ''}`;
         });
         return [`${block.start}-${block.end}`, ...cells];
       });
@@ -489,11 +490,22 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
                             >
                               {slot && subj && crs ? (
                                 <>
-                                  <div className="text-xs font-semibold text-slate-900 leading-snug">
-                                    {crs.name}
-                                  </div>
-                                  <div className="text-[11px] text-slate-600 mt-1">
-                                    {subj.name} · {slot.room}
+                                  <div className="flex items-start gap-2">
+                                    <SubjectSvgIcon
+                                      size="xs"
+                                      illustrationType={subj.illustrationType}
+                                      subjectTitle={subj.name}
+                                      courseOrder={crs.order}
+                                      className="mt-0.5"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-slate-900 leading-snug truncate">
+                                        {crs.name}
+                                      </div>
+                                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                                        {subj.name}
+                                      </div>
+                                    </div>
                                   </div>
                                 </>
                               ) : (
@@ -714,15 +726,24 @@ export const ScheduleGenerator: React.FC<ScheduleGeneratorProps> = ({
                                   }`}
                                 >
                                   {subj ? (
-                                    <>
-                                      <div className="text-xs font-semibold text-slate-900 leading-snug">
-                                        {subj.name}
+                                    <div className="flex items-start gap-2">
+                                      <SubjectSvgIcon
+                                        size="xs"
+                                        illustrationType={subj.illustrationType}
+                                        subjectTitle={subj.name}
+                                        courseOrder={selectedCourse.order}
+                                        className="mt-0.5"
+                                      />
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-semibold text-slate-900 leading-snug truncate">
+                                          {subj.name}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                          {subj.teacherName}
+                                          {hasTeacherConflict ? ' · Choque horario' : ''}
+                                        </div>
                                       </div>
-                                      <div className="text-[11px] text-slate-500 mt-1 truncate">
-                                        {subj.teacherName}
-                                        {hasTeacherConflict ? ' · Choque horario' : ''}
-                                      </div>
-                                    </>
+                                    </div>
                                   ) : (
                                     <span className="text-xs text-slate-400">
                                       Asignar hora
