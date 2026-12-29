@@ -978,7 +978,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
 
-      if (lookupSnap.exists()) {
+      const lookupSchoolMismatch =
+        lookupSnap.exists() && lookupSnap.data()?.schoolId !== activeSchoolId;
+      if (lookupSchoolMismatch) {
+        await deleteDoc(lookupRef);
+      }
+
+      if (lookupSnap.exists() && !lookupSchoolMismatch) {
         batch.update(lookupRef, {
           cedula: cleanCedula,
           role: input.role,
@@ -5627,6 +5633,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               lookupData.schoolId !== activeSchoolId;
 
             if (needsMemberWrite || needsLookupWrite) {
+              const lookupSchoolMismatch =
+                lookupSnap.exists() && lookupData?.schoolId !== activeSchoolId;
+              if (lookupSchoolMismatch) {
+                await deleteDoc(lookupRef);
+              }
+
               const batch = writeBatch(db);
               if (memberSnap.exists()) {
                 batch.update(memberRef, {
@@ -5649,7 +5661,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 });
               }
 
-              if (lookupSnap.exists()) {
+              if (lookupSnap.exists() && !lookupSchoolMismatch) {
                 batch.update(lookupRef, {
                   cedula: cleanCedula,
                   role: primaryRole,
@@ -5872,6 +5884,26 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         const targetSchoolId = memData.schoolId;
+        const memberSelfSnap = await getDoc(
+          doc(db, 'schools', targetSchoolId, 'members', user.uid)
+        );
+        if (!memberSelfSnap.exists() || memberSelfSnap.data()?.active !== true) {
+          await signOutFirebase().catch(() => {});
+          return {
+            teacher: null,
+            mode: 'local',
+            error: `Tu usuario aún no figura activo dentro de la lista "Personal Activo" de la institución (${targetSchoolId.slice(0, 6)}…). Pide a Coordinación pulsar "Accesos Cédula" en Carga Horaria.`,
+          };
+        }
+
+        const tagRead = <T,>(pathLabel: string, p: Promise<T>): Promise<T> =>
+          p.catch((err) => {
+            if (err && typeof err === 'object') {
+              (err as { failedPath?: string }).failedPath = pathLabel;
+            }
+            throw err;
+          });
+
         const [
           rootSnap,
           teachersSnap,
@@ -5886,68 +5918,95 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cronogramaSnap,
           avisosSnap,
         ] = await Promise.all([
-          getDoc(doc(db, 'schools', targetSchoolId)),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'teachers'),
-              where('ownerId', '==', targetSchoolId),
-              limit(200)
+          tagRead(`schools/${targetSchoolId}`, getDoc(doc(db, 'schools', targetSchoolId))),
+          tagRead(
+            `schools/${targetSchoolId}/teachers`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'teachers'),
+                where('ownerId', '==', targetSchoolId),
+                limit(200)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'courses'),
-              where('ownerId', '==', targetSchoolId),
-              limit(100)
+          tagRead(
+            `schools/${targetSchoolId}/courses`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'courses'),
+                where('ownerId', '==', targetSchoolId),
+                limit(100)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'subjects'),
-              where('ownerId', '==', targetSchoolId),
-              limit(350)
+          tagRead(
+            `schools/${targetSchoolId}/subjects`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'subjects'),
+                where('ownerId', '==', targetSchoolId),
+                limit(350)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'students'),
-              where('ownerId', '==', targetSchoolId),
-              limit(500)
+          tagRead(
+            `schools/${targetSchoolId}/students`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'students'),
+                where('ownerId', '==', targetSchoolId),
+                limit(500)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'scheduleSlots'),
-              where('ownerId', '==', targetSchoolId),
-              limit(1000)
+          tagRead(
+            `schools/${targetSchoolId}/scheduleSlots`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'scheduleSlots'),
+                where('ownerId', '==', targetSchoolId),
+                limit(1000)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'activities'),
-              where('ownerId', '==', targetSchoolId),
-              limit(500)
+          tagRead(
+            `schools/${targetSchoolId}/activities`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'activities'),
+                where('ownerId', '==', targetSchoolId),
+                limit(500)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'grades'),
-              where('ownerId', '==', targetSchoolId),
-              limit(2000)
+          tagRead(
+            `schools/${targetSchoolId}/grades`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'grades'),
+                where('ownerId', '==', targetSchoolId),
+                limit(2000)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'attendance'),
-              where('ownerId', '==', targetSchoolId),
-              limit(1000)
+          tagRead(
+            `schools/${targetSchoolId}/attendance`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'attendance'),
+                where('ownerId', '==', targetSchoolId),
+                limit(1000)
+              )
             )
           ),
-          getDocs(
-            query(
-              collection(db, 'schools', targetSchoolId, 'earlyAlerts'),
-              where('ownerId', '==', targetSchoolId),
-              limit(200)
+          tagRead(
+            `schools/${targetSchoolId}/earlyAlerts`,
+            getDocs(
+              query(
+                collection(db, 'schools', targetSchoolId, 'earlyAlerts'),
+                where('ownerId', '==', targetSchoolId),
+                limit(200)
+              )
             )
           ),
           getDoc(doc(db, 'schools', targetSchoolId, 'institutionalData', 'cronograma')).catch(
@@ -6128,13 +6187,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               'Tu acceso en la nube con cédula aún no está activo o la contraseña no coincide. Pide a Coordinación abrir Carga Horaria conectado a la nube para activar "Accesos Cédula".',
           };
         }
+        const failedPath = (err as { failedPath?: string })?.failedPath;
         await signOutFirebase().catch(() => {});
         return {
           teacher: null,
           mode: 'local',
           error:
             code === 'permission-denied'
-              ? 'Firebase rechazó la lectura de tus datos escolares (permission-denied). Pide a Coordinación verificar tu estado en "Personal Activo".'
+              ? failedPath
+                ? `Firebase rechazó la lectura en "${failedPath}" (permission-denied). Pide a Coordinación pulsar "Accesos Cédula" y verificar "Personal Activo".`
+                : 'Firebase rechazó la lectura de tus datos escolares (permission-denied). Pide a Coordinación verificar tu estado en "Personal Activo".'
               : `No se pudo descargar tu jornada desde Firebase (${code || 'error de sincronización'}). Intenta nuevamente.`,
         };
       }

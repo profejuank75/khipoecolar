@@ -61,7 +61,7 @@ service cloud.firestore {
     }
 
     function canReadSchool(schoolId) {
-      return (isVerified() && (schoolId == request.auth.uid || isAdmin())) || isSchoolMember(schoolId);
+      return isSchoolMember(schoolId) || (isVerified() && (schoolId == request.auth.uid || isAdmin()));
     }
 
     function validCreateTimestamps(data) {
@@ -601,7 +601,7 @@ service cloud.firestore {
         allow get: if isValidId(teacherId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(teacherId) &&
           isValidTeacher(incoming()) &&
           (
@@ -623,7 +623,7 @@ service cloud.firestore {
         allow get: if isValidId(courseId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(courseId) &&
           isValidCourse(incoming()) &&
           incoming().ownerId == request.auth.uid &&
@@ -647,7 +647,7 @@ service cloud.firestore {
         allow get: if isValidId(subjectId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(subjectId) &&
           isValidSubject(incoming()) &&
           incoming().ownerId == request.auth.uid &&
@@ -671,7 +671,7 @@ service cloud.firestore {
         allow get: if isValidId(studentId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(studentId) &&
           isValidStudent(incoming()) &&
           (
@@ -693,7 +693,7 @@ service cloud.firestore {
         allow get: if isValidId(slotId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(slotId) &&
           isValidScheduleSlot(incoming()) &&
           (
@@ -715,7 +715,7 @@ service cloud.firestore {
         allow get: if isValidId(activityId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(activityId) &&
           isValidActivity(incoming()) &&
           (
@@ -737,7 +737,7 @@ service cloud.firestore {
         allow get: if isValidId(gradeId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(gradeId) &&
           isValidGrade(incoming()) &&
           (
@@ -759,7 +759,7 @@ service cloud.firestore {
         allow get: if isValidId(recordId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(recordId) &&
           isValidAttendance(incoming()) &&
           (
@@ -781,7 +781,7 @@ service cloud.firestore {
         allow get: if isValidId(eventId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(eventId) &&
           isValidRealtimeEvent(incoming()) &&
           (
@@ -797,7 +797,7 @@ service cloud.firestore {
         allow get: if isValidId(alertId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(alertId) &&
           isValidEarlyAlert(incoming()) &&
           (
@@ -829,7 +829,7 @@ service cloud.firestore {
         allow get: if isValidId(itemId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(itemId) &&
           isValidLeccionarioItem(incoming()) &&
           (
@@ -851,7 +851,7 @@ service cloud.firestore {
         allow get: if isValidId(dataId) && (
           canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isOwnerOrAdmin(existing()) || isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(dataId) &&
           isValidInstitutionalData(incoming(), dataId) &&
           (
