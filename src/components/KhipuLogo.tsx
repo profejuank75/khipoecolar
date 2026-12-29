@@ -32,8 +32,8 @@ export const KhipuLogo: React.FC<KhipuLogoProps> = ({ className = '', size = 'md
         <span className="font-display font-bold text-slate-900 tracking-tight text-lg leading-none">
           Khipu<span className="text-blue-700">Escolar</span>
         </span>
-        <span className="text-[10px] font-medium tracking-wider uppercase text-slate-500 mt-0.5">
-          Gestión y Robótica Educativa
+        <span className="text-[10px] font-medium tracking-wider uppercase text-slate-500 mt-0.5 whitespace-nowrap">
+          Gestión Académica
         </span>
       </div>
     </div>
