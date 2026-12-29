@@ -199,6 +199,8 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     clearSchedule,
     cloudConnected,
     cloudSyncing,
+    emailPasswordDisabled,
+    cedulaAccessProvisioning,
     firebaseUser,
     isSchoolMemberView,
     canManageDirectory,
@@ -206,9 +208,18 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
     pendingSyncCount,
     localSaveWarning,
     signInGoogle,
+    provisionTeacherAccess,
     refreshTeachersFromCloud,
     importBackupState,
   } = useSchool();
+
+  const cedulaProvisionedCount = useMemo(
+    () =>
+      schoolMembers.filter(
+        (m) => m.active && m.email.toLowerCase().startsWith('ci.')
+      ).length,
+    [schoolMembers]
+  );
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [teacherFilter, setTeacherFilter] = useState<string>('all');
@@ -1733,16 +1744,47 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                       : 'Conectar Nube (Auto-guardado)'}
               </span>
             </button>
+            {!isSchoolMemberView && cloudConnected && (
+              <button
+                type="button"
+                disabled={cedulaAccessProvisioning}
+                onClick={async () => {
+                  const res = await provisionTeacherAccess(undefined, { force: true });
+                  if (res.operationNotAllowed) {
+                    setCloudInlineStatus({
+                      type: 'error',
+                      text: 'Falta habilitar "Correo electrónico/contraseña" una sola vez en Firebase Console → Authentication → Sign-in method.',
+                    });
+                  } else {
+                    setCloudInlineStatus({
+                      type: 'success',
+                      text: `Accesos directos por cédula actualizados (${res.provisioned} nuevos, ${res.alreadyActive} activos).`,
+                    });
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                title="Sincronizar acceso directo con cédula y contraseña para todos los docentes"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${cedulaAccessProvisioning ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {cedulaAccessProvisioning
+                    ? 'Activando cédulas...'
+                    : `Accesos Cédula (${cedulaProvisionedCount}/${state.teachers.length})`}
+                </span>
+              </button>
+            )}
             {!isSchoolMemberView && (
               <button
                 type="button"
                 onClick={() => setShowAuthorizedStaffModal(true)}
                 className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
-                title="Autorizar correos de docentes y secretaría sin Google"
+                title="Gestionar personal autorizado y accesos activos"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
                 <span>
-                  Correos Autorizados{schoolMembers.length > 0 ? ` (${schoolMembers.length})` : ''}
+                  Personal Activo{schoolMembers.length > 0 ? ` (${schoolMembers.length})` : ''}
                 </span>
               </button>
             )}
@@ -1788,6 +1830,46 @@ export const CoordinatorWorkload: React.FC<CoordinatorWorkloadProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
+          </div>
+        )}
+
+        {cloudConnected && !isSchoolMemberView && emailPasswordDisabled && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  Falta un paso único en Firebase para activar el acceso directo por cédula
+                </p>
+                <p className="text-amber-900">
+                  En Firebase Console abre{' '}
+                  <strong>
+                    Authentication → Sign-in method → Agregar proveedor → Correo electrónico/contraseña
+                  </strong>
+                  , actívalo y guarda. Luego haz clic en{' '}
+                  <strong>Reintentar activación por cédula</strong>.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={cedulaAccessProvisioning}
+              onClick={async () => {
+                const res = await provisionTeacherAccess(undefined, { force: true });
+                if (!res.operationNotAllowed) {
+                  setCloudInlineStatus({
+                    type: 'success',
+                    text: `¡Listo! Accesos por cédula activados (${res.provisioned} nuevos, ${res.alreadyActive} activos).`,
+                  });
+                }
+              }}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${cedulaAccessProvisioning ? 'animate-spin' : ''}`}
+              />
+              <span>Reintentar activación por cédula</span>
+            </button>
           </div>
         )}
 

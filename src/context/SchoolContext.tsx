@@ -5,6 +5,9 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  DocumentData,
+  DocumentReference,
+  DocumentSnapshot,
   getDoc,
   getDocs,
   limit,
@@ -62,9 +65,14 @@ import {
 import {
   OperationType,
   auth,
+  buildCedulaAuthEmail,
   completeGoogleRedirectSignIn,
   db,
   handleFirestoreError,
+  isCedulaAuthUser,
+  isTrustedCloudUser,
+  provisionCedulaAuthAccount,
+  signInWithCedulaCredentials,
   signInWithGooglePopup,
   signOutFirebase,
 } from '../firebase';
@@ -292,10 +300,29 @@ interface SchoolContextValue {
   cloudConnected: boolean;
   cloudHasData: boolean;
   cloudSyncing: boolean;
+  emailPasswordDisabled: boolean;
+  cedulaAccessProvisioning: boolean;
   pendingSyncCount: number;
   localSaveWarning: string | null;
   signInGoogle: () => Promise<User>;
   signOutGoogle: () => Promise<void>;
+  signInWithCedulaCloud: (
+    cedula: string,
+    password: string
+  ) => Promise<{
+    teacher: TeacherProfile | null;
+    mode: 'cloud' | 'local';
+    error?: string;
+  }>;
+  provisionTeacherAccess: (
+    teachersList?: TeacherProfile[],
+    options?: { force?: boolean }
+  ) => Promise<{
+    provisioned: number;
+    alreadyActive: number;
+    failed: number;
+    operationNotAllowed: boolean;
+  }>;
   authorizeSchoolMember: (input: {
     memberUid: string;
     email: string;
@@ -706,6 +733,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [memberRole, setMemberRole] = useState<UserRole | null>(null);
   const [membershipReady, setMembershipReady] = useState(false);
   const [schoolMembers, setSchoolMembers] = useState<SchoolMemberRecord[]>([]);
+  const [schoolMembersLoaded, setSchoolMembersLoaded] = useState(false);
+  const [emailPasswordDisabled, setEmailPasswordDisabled] = useState(false);
+  const [cedulaAccessProvisioning, setCedulaAccessProvisioning] = useState(false);
   const canManageDirectory =
     !isSchoolMemberView ||
     memberRole === 'coordinador' ||
@@ -726,6 +756,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   activeSchoolIdRef.current = activeSchoolId;
   const isMemberViewRef = useRef<boolean>(isSchoolMemberView);
   isMemberViewRef.current = isSchoolMemberView;
+  const schoolMembersRef = useRef<SchoolMemberRecord[]>(schoolMembers);
+  schoolMembersRef.current = schoolMembers;
+  const attemptedProvisionKeysRef = useRef<Set<string>>(new Set());
+  const forceProvisionCedulasRef = useRef<Set<string>>(new Set());
+  const emailPasswordDisabledRef = useRef<boolean>(false);
 
   const pendingSyncOpsRef = useRef<PendingSyncOp[]>(loadPendingSyncQueue());
   const pendingLocalWritesRef = useRef<Map<string, number>>(new Map());
@@ -801,27 +836,35 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return unsubscribe;
   }, []);
 
-  // Resolve whether this verified Firebase user is a school owner/admin or an authorized teacher member
+  // Resolve whether this Firebase user is a school owner/admin or an authorized member (email or cedula)
   useEffect(() => {
     if (!authReady) return;
-    if (!firebaseUser || !firebaseUser.emailVerified) {
+    if (!isTrustedCloudUser(firebaseUser)) {
       setActiveSchoolId(null);
       setIsSchoolMemberView(false);
       setMemberRole(null);
       setSchoolMembers([]);
+      setSchoolMembersLoaded(false);
       setMembershipReady(true);
       return;
     }
 
+    const activeUser = firebaseUser!;
+    const isCedulaLogin = isCedulaAuthUser(activeUser);
     let cancelled = false;
     setMembershipReady(false);
     (async () => {
       try {
-        const memSnap = await getDoc(doc(db, 'userMemberships', firebaseUser.uid));
+        const memSnap = await getDoc(doc(db, 'userMemberships', activeUser.uid));
         if (cancelled) return;
         if (memSnap.exists()) {
           const data = memSnap.data() as { schoolId?: string; active?: boolean; role?: UserRole };
-          if (data.active === true && typeof data.schoolId === 'string' && data.schoolId.length > 0 && data.schoolId !== firebaseUser.uid) {
+          if (
+            data.active === true &&
+            typeof data.schoolId === 'string' &&
+            data.schoolId.length > 0 &&
+            (data.schoolId !== activeUser.uid || isCedulaLogin)
+          ) {
             setActiveSchoolId(data.schoolId);
             setIsSchoolMemberView(true);
             setMemberRole(data.role ?? 'docente');
@@ -830,12 +873,18 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
       } catch {
-        // Ignore lookup error and fall back to self schoolId
+        // Ignore lookup error and handle fallback below
       }
       if (!cancelled) {
-        setActiveSchoolId(firebaseUser.uid);
-        setIsSchoolMemberView(false);
-        setMemberRole(null);
+        if (isCedulaLogin) {
+          setActiveSchoolId(null);
+          setIsSchoolMemberView(false);
+          setMemberRole(null);
+        } else {
+          setActiveSchoolId(activeUser.uid);
+          setIsSchoolMemberView(false);
+          setMemberRole(null);
+        }
         setMembershipReady(true);
       }
     })();
@@ -845,9 +894,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [authReady, firebaseUser]);
 
-  // Listen to authorized school members list (owner/admin only)
+  // Listen to authorized school members list (verified owner/admin only)
   useEffect(() => {
     if (!authReady || !membershipReady || !firebaseUser?.emailVerified || !activeSchoolId || isSchoolMemberView) {
+      setSchoolMembersLoaded(false);
       return;
     }
     const q = query(collection(db, 'schools', activeSchoolId, 'members'), limit(200));
@@ -865,9 +915,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           };
         });
         setSchoolMembers(list);
+        setSchoolMembersLoaded(true);
       },
       () => {
-        // Silent if rules deny (e.g., non-owner)
+        setSchoolMembersLoaded(true);
       }
     );
     return unsub;
@@ -1051,7 +1102,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Attach bounded Firestore real-time listeners once authenticated and school membership resolved
   useEffect(() => {
-    if (!authReady || !membershipReady || !firebaseUser || !firebaseUser.emailVerified || !activeSchoolId) {
+    if (!authReady || !membershipReady || !isTrustedCloudUser(firebaseUser) || !activeSchoolId) {
       setCloudHasData(false);
       return;
     }
@@ -1118,7 +1169,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const unsub = onSnapshot(
         q,
         (snapshot) => {
-          if (snapshot.empty) return;
+          if (snapshot.empty) {
+            if (isMemberViewRef.current && (subName === 'scheduleSlots' || subName === 'earlyAlerts')) {
+              applyItems([]);
+            }
+            return;
+          }
           const items = snapshot.docs.map((d) => ({
             id: d.id,
             ...d.data(),
@@ -1159,10 +1215,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       for (const item of prevItems) {
         prevMap.set(getKey(item), item);
       }
-      // Keep protected local edits (in-flight or queued) over stale cloud copies
+      // For school members, Firestore is authoritative unless this device has pending local edits
       for (const [key, localItem] of prevMap.entries()) {
         if (deletedSet?.has(key)) continue;
-        if (!cloudMap.has(key) || isProtectedLocal(subName, key)) {
+        if (isMemberViewRef.current) {
+          if (isProtectedLocal(subName, key)) {
+            cloudMap.set(key, localItem);
+          }
+        } else if (!cloudMap.has(key) || isProtectedLocal(subName, key)) {
           cloudMap.set(key, localItem);
         }
       }
@@ -1897,10 +1957,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const refreshTeachersFromCloud = useCallback(async () => {
     let activeUser = firebaseUser;
-    if (!activeUser || !activeUser.emailVerified) {
+    if (!isTrustedCloudUser(activeUser)) {
       activeUser = await signInWithGooglePopup();
     }
-    const uid = activeSchoolIdRef.current ?? activeUser.uid;
+    const uid = activeSchoolIdRef.current ?? activeUser!.uid;
     setCloudSyncing(true);
     try {
       const [teachersSnap, subjectsSnap] = await Promise.all([
@@ -2216,7 +2276,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Real-time Firestore sync for Cronograma Institucional & Avisos de Secretaría
   useEffect(() => {
-    if (!authReady || !membershipReady || !firebaseUser?.emailVerified || !activeSchoolId) return;
+    if (!authReady || !membershipReady || !isTrustedCloudUser(firebaseUser) || !activeSchoolId) return;
     const uid = activeSchoolId;
     const MODULES: Array<{ id: 'cronograma' | 'avisos'; storageKey: string; channelName: string }> = [
       { id: 'cronograma', storageKey: 'khipuescolar_cronograma_v1', channelName: 'khipuescolar_cronograma_sync_v1' },
@@ -2288,7 +2348,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   suppressPush.delete(mod.id);
                 }
               }
-            } else {
+            } else if (!isMemberViewRef.current) {
               void pushModule(mod.id, mod.storageKey);
             }
           },
@@ -2321,7 +2381,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       channels.forEach((c) => c.close());
       window.removeEventListener('khipu_institutional_local_save', handleLocalInstitutionalSave);
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, membershipReady, firebaseUser, activeSchoolId]);
 
   // One-time automatic backfill: when signed in on a browser that already has local-only records
   // (e.g. teachers/subjects/schedule saved before cloud sync), push ONLY missing records to Firestore.
@@ -2532,7 +2592,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deletedSlotIdsRef.current.delete(safeDocId);
       }
 
-      if (!firebaseUser || !firebaseUser.emailVerified) {
+      if (!isTrustedCloudUser(firebaseUser)) {
         enqueuePendingOp({
           op: 'upsert',
           subName,
@@ -2544,7 +2604,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
-      const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+      const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
       const path = `schools/${uid}/${subName}/${safeDocId}`;
       try {
         await ensureSchoolRootDoc(uid, stateRef.current);
@@ -2588,12 +2648,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [firebaseUser, ensureSchoolRootDoc, enqueuePendingOp, removePendingOp]
   );
 
-  // Automatically flush queued local changes to Firestore whenever Admin is connected & online
+  // Automatically flush queued local changes to Firestore whenever Admin or Member is connected & online
   const flushPendingSyncQueue = useCallback(async () => {
     if (
       flushingQueueRef.current ||
-      !firebaseUser ||
-      !firebaseUser.emailVerified ||
+      !isTrustedCloudUser(firebaseUser) ||
+      !activeSchoolIdRef.current ||
       pendingSyncOpsRef.current.length === 0
     ) {
       return;
@@ -2601,7 +2661,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
     flushingQueueRef.current = true;
-    const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+    const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
     try {
       await ensureSchoolRootDoc(uid, stateRef.current);
       const snapshotOps = [...pendingSyncOpsRef.current];
@@ -2637,14 +2697,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [firebaseUser, ensureSchoolRootDoc, removePendingOp]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser?.emailVerified) return;
+    if (!authReady || !membershipReady || !isTrustedCloudUser(firebaseUser) || !activeSchoolId) return;
     flushPendingSyncQueue();
     const onOnline = () => {
       flushPendingSyncQueue();
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [authReady, firebaseUser, flushPendingSyncQueue]);
+  }, [authReady, membershipReady, firebaseUser, activeSchoolId, flushPendingSyncQueue]);
 
   const pushEvent = (
     prev: SchoolState,
@@ -3064,7 +3124,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           tutorCourseId: validTutorCourseId,
         };
 
-        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+        if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
           writeCloudDoc('teachers', id, {
             cedula: cleanStr(newT.cedula, 10),
             fullName: cleanStr(newT.fullName, 120),
@@ -3079,7 +3139,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? prev.courses.map((c) => {
               if (c.id !== validTutorCourseId) return c;
               const updatedCourse = { ...c, tutorName: newT.fullName };
-              if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+              if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
                 writeCloudDoc(
                   'courses',
                   c.id,
@@ -3112,6 +3172,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateTeacher = useCallback(
     (teacher: TeacherProfile) => {
+      const existingSnap = stateRef.current.teachers.find((t) => t.id === teacher.id);
+      if (existingSnap) {
+        const prevPass = (existingSnap.password || existingSnap.cedula || '').trim();
+        const nextPass = (teacher.password || existingSnap.password || existingSnap.cedula || '').trim();
+        const nextCedulaClean = (teacher.cedula || existingSnap.cedula || '')
+          .replace(/\D/g, '')
+          .slice(0, 10);
+        if (nextCedulaClean.length === 10 && prevPass !== nextPass) {
+          forceProvisionCedulasRef.current.add(nextCedulaClean);
+        }
+      }
       commitLocal((prev) => {
         const existing = prev.teachers.find((t) => t.id === teacher.id);
         if (!existing) return prev;
@@ -3132,8 +3203,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         const nameChanged = existing.fullName !== normalized.fullName;
 
-        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
-          const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+        if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
+          const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
           const tRef = doc(db, 'schools', uid, 'teachers', normalizeSlotIdPart(normalized.id));
           ensureSchoolRootDoc(uid, prev)
             .then(async () => {
@@ -3720,8 +3791,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         earlyAlerts: nextAlerts,
       }));
 
-      if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
-        const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+      if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
+        const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
         try {
           await ensureSchoolRootDoc(uid, stateRef.current);
 
@@ -3837,7 +3908,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const id = `stu-${Date.now()}`;
       commitLocal((prev) => {
         const newStu: Student = { ...student, id };
-        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+        if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
           writeCloudDoc('students', id, {
             code: cleanStr(newStu.code, 40),
             fullName: cleanStr(newStu.fullName, 120),
@@ -3857,7 +3928,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateStudent = useCallback(
     (student: Student) => {
       commitLocal((prev) => {
-        if (firebaseUser?.emailVerified && canManageDirectoryRef.current) {
+        if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
           writeCloudDoc(
             'students',
             student.id,
@@ -3899,8 +3970,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
         unplacedResult = unplacedHours;
 
-        if (firebaseUser?.emailVerified) {
-          const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+        if (isTrustedCloudUser(firebaseUser)) {
+          const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
           ensureSchoolRootDoc(uid, prev)
             .then(async () => {
               const existingSnap = await getDocs(
@@ -4006,8 +4077,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       schedule: accumulatedSlots,
     }));
 
-    if (firebaseUser?.emailVerified) {
-      const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+    if (isTrustedCloudUser(firebaseUser)) {
+      const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
       ensureSchoolRootDoc(uid, stateRef.current)
         .then(async () => {
           const existingSnap = await getDocs(
@@ -4167,8 +4238,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         schedule: nextSchedule,
       }));
 
-      if (firebaseUser?.emailVerified) {
-        const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+      if (isTrustedCloudUser(firebaseUser)) {
+        const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
         ensureSchoolRootDoc(uid, stateRef.current)
           .then(async () => {
             const existingSnap = await getDocs(
@@ -4256,8 +4327,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             (s) => !(s.courseId === courseId && s.day === day && s.blockIndex === blockIndex)
           ),
         }));
-        if (firebaseUser?.emailVerified) {
-          const uid = activeSchoolIdRef.current ?? firebaseUser.uid;
+        if (isTrustedCloudUser(firebaseUser)) {
+          const uid = activeSchoolIdRef.current ?? firebaseUser!.uid;
           deleteDoc(doc(db, 'schools', uid, 'scheduleSlots', slotId)).catch(() => {});
         } else {
           enqueuePendingOp({
@@ -4385,8 +4456,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteActivity = useCallback(
     (activityId: string) => {
       commitLocal((prev) => {
-        if (firebaseUser?.emailVerified) {
-          deleteDoc(doc(db, 'schools', activeSchoolIdRef.current ?? firebaseUser.uid, 'activities', activityId)).catch(() => {});
+        if (isTrustedCloudUser(firebaseUser)) {
+          deleteDoc(doc(db, 'schools', activeSchoolIdRef.current ?? firebaseUser!.uid, 'activities', activityId)).catch(() => {});
         }
         return {
           ...prev,
@@ -4859,7 +4930,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (alertId: string) => {
       const safeId = normalizeSlotIdPart(alertId);
       commitLocal((prev) => {
-        if (firebaseUser?.emailVerified) {
+        if (firebaseUser?.emailVerified && !isMemberViewRef.current) {
           const alertSchoolId = activeSchoolIdRef.current ?? firebaseUser.uid;
           deleteDoc(doc(db, 'schools', alertSchoolId, 'earlyAlerts', safeId)).catch((err) =>
             handleFirestoreError(
@@ -5423,7 +5494,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : prev.earlyAlerts,
       }));
 
-      if (firebaseUser?.emailVerified) {
+      if (isTrustedCloudUser(firebaseUser)) {
         window.setTimeout(() => {
           void syncInitialDataToFirestore();
         }, 0);
@@ -5431,7 +5502,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       return {
         ok: true,
-        message: firebaseUser?.emailVerified
+        message: isTrustedCloudUser(firebaseUser)
           ? `Respaldo cargado y guardándose automáticamente en la nube: ${mergedTeachers.length} docentes, ${validSubjects.length} asignaciones y ${validSchedule.length} bloques.`
           : `Respaldo cargado localmente: ${mergedTeachers.length} docentes, ${validSubjects.length} asignaciones y ${validSchedule.length} bloques. Conecta la Nube para sincronizar automáticamente.`,
         counts: {
@@ -5443,6 +5514,561 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
     },
     [commitLocal, firebaseUser, syncInitialDataToFirestore]
+  );
+
+  const provisionTeacherAccess = useCallback(
+    async (
+      teachersList?: TeacherProfile[],
+      options?: { force?: boolean }
+    ): Promise<{
+      provisioned: number;
+      alreadyActive: number;
+      failed: number;
+      operationNotAllowed: boolean;
+    }> => {
+      if (!firebaseUser?.emailVerified || !activeSchoolId || isMemberViewRef.current) {
+        return { provisioned: 0, alreadyActive: 0, failed: 0, operationNotAllowed: false };
+      }
+      const force = Boolean(options?.force);
+      if (force) {
+        emailPasswordDisabledRef.current = false;
+        setEmailPasswordDisabled(false);
+      } else if (emailPasswordDisabledRef.current) {
+        return { provisioned: 0, alreadyActive: 0, failed: 0, operationNotAllowed: true };
+      }
+
+      const sourceTeachers = teachersList ?? stateRef.current.teachers;
+      const existingByEmail = new Map<string, SchoolMemberRecord>(
+        schoolMembersRef.current.map((m) => [m.email.toLowerCase(), m])
+      );
+
+      let provisioned = 0;
+      let alreadyActive = 0;
+      let failed = 0;
+      let operationNotAllowed = false;
+
+      setCedulaAccessProvisioning(true);
+      try {
+        await ensureSchoolRootDoc(activeSchoolId, stateRef.current);
+
+        for (const t of sourceTeachers) {
+          const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+          if (cleanCedula.length !== 10) continue;
+
+          const synthEmail = buildCedulaAuthEmail(cleanCedula).toLowerCase();
+          const targetPass = (t.password || cleanCedula).trim();
+          const attemptKey = `${activeSchoolId}:${cleanCedula}:${targetPass}`;
+          const existingMember = existingByEmail.get(synthEmail);
+
+          if (!force && existingMember?.active && attemptedProvisionKeysRef.current.has(attemptKey)) {
+            alreadyActive += 1;
+            continue;
+          }
+          if (!force && existingMember?.active && targetPass === cleanCedula) {
+            attemptedProvisionKeysRef.current.add(attemptKey);
+            alreadyActive += 1;
+            continue;
+          }
+          if (!force && attemptedProvisionKeysRef.current.has(attemptKey)) {
+            continue;
+          }
+
+          attemptedProvisionKeysRef.current.add(attemptKey);
+          const primaryRole: UserRole =
+            t.roles.find((r) => r === 'coordinador' || r === 'rector' || r === 'secretaria') ??
+            t.roles[0] ??
+            'docente';
+
+          try {
+            const { uid: memberUid, email: normalizedEmail } = await provisionCedulaAuthAccount(
+              cleanCedula,
+              targetPass
+            );
+            const memberRef: DocumentReference<DocumentData> = doc(
+              db,
+              'schools',
+              activeSchoolId,
+              'members',
+              memberUid
+            );
+            const lookupRef: DocumentReference<DocumentData> = doc(
+              db,
+              'userMemberships',
+              memberUid
+            );
+            const [memberSnap, lookupSnap]: [
+              DocumentSnapshot<DocumentData>,
+              DocumentSnapshot<DocumentData>,
+            ] = await Promise.all([getDoc(memberRef), getDoc(lookupRef)]);
+
+            const memberData = memberSnap.exists() ? memberSnap.data() : null;
+            const lookupData = lookupSnap.exists() ? lookupSnap.data() : null;
+
+            const needsMemberWrite =
+              !memberData ||
+              memberData.active !== true ||
+              memberData.role !== primaryRole ||
+              memberData.cedula !== cleanCedula;
+            const needsLookupWrite =
+              !lookupData ||
+              lookupData.active !== true ||
+              lookupData.role !== primaryRole ||
+              lookupData.cedula !== cleanCedula ||
+              lookupData.schoolId !== activeSchoolId;
+
+            if (needsMemberWrite || needsLookupWrite) {
+              const batch = writeBatch(db);
+              if (memberSnap.exists()) {
+                batch.update(memberRef, {
+                  email: normalizedEmail,
+                  cedula: cleanCedula,
+                  role: primaryRole,
+                  active: true,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                batch.set(memberRef, {
+                  uid: memberUid,
+                  email: normalizedEmail,
+                  cedula: cleanCedula,
+                  role: primaryRole,
+                  active: true,
+                  ownerId: activeSchoolId,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+
+              if (lookupSnap.exists()) {
+                batch.update(lookupRef, {
+                  cedula: cleanCedula,
+                  role: primaryRole,
+                  active: true,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                batch.set(lookupRef, {
+                  schoolId: activeSchoolId,
+                  cedula: cleanCedula,
+                  role: primaryRole,
+                  active: true,
+                  ownerId: activeSchoolId,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              await batch.commit();
+              forceProvisionCedulasRef.current.delete(cleanCedula);
+              provisioned += 1;
+            } else {
+              forceProvisionCedulasRef.current.delete(cleanCedula);
+              alreadyActive += 1;
+            }
+          } catch (err) {
+            const code = (err as { code?: string })?.code ?? '';
+            if (code === 'auth/operation-not-allowed') {
+              operationNotAllowed = true;
+              emailPasswordDisabledRef.current = true;
+              setEmailPasswordDisabled(true);
+              attemptedProvisionKeysRef.current.delete(attemptKey);
+              break;
+            }
+            failed += 1;
+            console.warn('No se pudo activar acceso por cédula para', cleanCedula, err);
+          }
+        }
+      } finally {
+        setCedulaAccessProvisioning(false);
+      }
+
+      return { provisioned, alreadyActive, failed, operationNotAllowed };
+    },
+    [firebaseUser, activeSchoolId, ensureSchoolRootDoc]
+  );
+
+  // Automatically provision cloud cédula access for any missing teacher when Coordinación/Admin is connected
+  useEffect(() => {
+    if (
+      !authReady ||
+      !membershipReady ||
+      !schoolMembersLoaded ||
+      !firebaseUser?.emailVerified ||
+      !activeSchoolId ||
+      isSchoolMemberView ||
+      emailPasswordDisabledRef.current
+    ) {
+      return;
+    }
+
+    const activeCedulaEmails = new Set(
+      schoolMembers.filter((m) => m.active).map((m) => m.email.toLowerCase())
+    );
+    const pendingTeachers = state.teachers.filter((t) => {
+      const cleanCedula = (t.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+      if (cleanCedula.length !== 10) return false;
+      if (forceProvisionCedulasRef.current.has(cleanCedula)) return true;
+      const synthEmail = buildCedulaAuthEmail(cleanCedula).toLowerCase();
+      const targetPass = (t.password || cleanCedula).trim();
+      const key = `${activeSchoolId}:${cleanCedula}:${targetPass}`;
+      return !activeCedulaEmails.has(synthEmail) && !attemptedProvisionKeysRef.current.has(key);
+    });
+
+    if (pendingTeachers.length === 0) return;
+
+    const hasForced = pendingTeachers.some((t) =>
+      forceProvisionCedulasRef.current.has((t.cedula ?? '').replace(/\D/g, '').slice(0, 10))
+    );
+    const timer = window.setTimeout(() => {
+      void provisionTeacherAccess(pendingTeachers, hasForced ? { force: true } : undefined);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    authReady,
+    membershipReady,
+    schoolMembersLoaded,
+    firebaseUser,
+    activeSchoolId,
+    isSchoolMemberView,
+    schoolMembers,
+    state.teachers,
+    provisionTeacherAccess,
+  ]);
+
+  const signInWithCedulaCloud = useCallback(
+    async (
+      rawCedula: string,
+      rawPassword: string
+    ): Promise<{
+      teacher: TeacherProfile | null;
+      mode: 'cloud' | 'local';
+      error?: string;
+    }> => {
+      const cleanCedula = rawCedula.replace(/\D/g, '').slice(0, 10);
+      const cleanPass = rawPassword.trim();
+      if (!/^\d{10}$/.test(cleanCedula)) {
+        return {
+          teacher: null,
+          mode: 'local',
+          error: 'Ingresa un número de cédula válido de 10 dígitos.',
+        };
+      }
+      if (!cleanPass) {
+        return {
+          teacher: null,
+          mode: 'local',
+          error: 'Ingresa tu contraseña institucional.',
+        };
+      }
+
+      const findLocalMatch = (): TeacherProfile | null =>
+        stateRef.current.teachers.find((t) => {
+          const storedCedula = (t.cedula ?? '').trim();
+          const storedPass = (t.password || t.cedula || '').trim();
+          return storedCedula === cleanCedula && storedPass === cleanPass;
+        }) ?? null;
+
+      // Keep verified Admin/Owner cloud session intact if already active in this browser
+      const currentAuthUser = auth.currentUser;
+      if (currentAuthUser?.emailVerified && !isCedulaAuthUser(currentAuthUser)) {
+        const localMatch = findLocalMatch();
+        if (localMatch) {
+          return { teacher: localMatch, mode: 'cloud' };
+        }
+        return {
+          teacher: null,
+          mode: 'cloud',
+          error: 'Número de cédula o clave incorrectos. Verifica tus credenciales.',
+        };
+      }
+
+      try {
+        const user = await signInWithCedulaCredentials(cleanCedula, cleanPass);
+        const memSnap = await getDoc(doc(db, 'userMemberships', user.uid));
+        if (!memSnap.exists()) {
+          await signOutFirebase().catch(() => {});
+          const localFallback = findLocalMatch();
+          if (localFallback) return { teacher: localFallback, mode: 'local' };
+          return {
+            teacher: null,
+            mode: 'local',
+            error:
+              'Tu acceso en la nube aún no está vinculado a la institución. Pide a Coordinación abrir Carga Horaria conectado a la nube.',
+          };
+        }
+        const memData = memSnap.data() as {
+          schoolId?: string;
+          active?: boolean;
+          role?: UserRole;
+        };
+        if (memData.active !== true || !memData.schoolId) {
+          await signOutFirebase().catch(() => {});
+          return {
+            teacher: null,
+            mode: 'local',
+            error: 'Tu acceso institucional ha sido suspendido. Consulta con Coordinación Académica.',
+          };
+        }
+
+        const targetSchoolId = memData.schoolId;
+        const [
+          rootSnap,
+          teachersSnap,
+          coursesSnap,
+          subjectsSnap,
+          studentsSnap,
+          slotsSnap,
+          activitiesSnap,
+          gradesSnap,
+          attendanceSnap,
+          alertsSnap,
+          cronogramaSnap,
+          avisosSnap,
+        ] = await Promise.all([
+          getDoc(doc(db, 'schools', targetSchoolId)),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'teachers'),
+              where('ownerId', '==', targetSchoolId),
+              limit(200)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'courses'),
+              where('ownerId', '==', targetSchoolId),
+              limit(100)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'subjects'),
+              where('ownerId', '==', targetSchoolId),
+              limit(350)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'students'),
+              where('ownerId', '==', targetSchoolId),
+              limit(500)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'scheduleSlots'),
+              where('ownerId', '==', targetSchoolId),
+              limit(1000)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'activities'),
+              where('ownerId', '==', targetSchoolId),
+              limit(500)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'grades'),
+              where('ownerId', '==', targetSchoolId),
+              limit(2000)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'attendance'),
+              where('ownerId', '==', targetSchoolId),
+              limit(1000)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'schools', targetSchoolId, 'earlyAlerts'),
+              where('ownerId', '==', targetSchoolId),
+              limit(200)
+            )
+          ),
+          getDoc(doc(db, 'schools', targetSchoolId, 'institutionalData', 'cronograma')).catch(
+            () => null
+          ),
+          getDoc(doc(db, 'schools', targetSchoolId, 'institutionalData', 'avisos')).catch(
+            () => null
+          ),
+        ]);
+
+        if (cronogramaSnap?.exists()) {
+          const payload = (cronogramaSnap.data() as { payload?: string }).payload;
+          if (typeof payload === 'string' && payload.length >= 2) {
+            try {
+              window.localStorage.setItem('khipuescolar_cronograma_v1', payload);
+            } catch {
+              // ignore storage error
+            }
+          }
+        }
+        if (avisosSnap?.exists()) {
+          const payload = (avisosSnap.data() as { payload?: string }).payload;
+          if (typeof payload === 'string' && payload.length >= 2) {
+            try {
+              window.localStorage.setItem('khipuescolar_avisos_secretaria_v1', payload);
+            } catch {
+              // ignore storage error
+            }
+          }
+        }
+
+        const cloudTeachers = teachersSnap.docs.map((d) => {
+          const tData = d.data() as TeacherProfile;
+          const tc = (tData.cedula ?? '').trim();
+          return {
+            ...tData,
+            id: d.id,
+            cedula: tc,
+            password: tc === cleanCedula ? cleanPass : (tData.password || tc).trim(),
+          };
+        });
+        const { teachers: mergedTeachers } = mergeMandatoryTeachers(cloudTeachers);
+
+        const cloudCourses = coursesSnap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<Course, 'id'>) }) as Course)
+          .sort((a, b) => a.order - b.order);
+        const cloudSubjects = subjectsSnap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Omit<Subject, 'id'>) }) as Subject
+        );
+        const cloudStudents = studentsSnap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Omit<Student, 'id'>) }) as Student
+        );
+        const cloudSlots = slotsSnap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Omit<ScheduleSlot, 'id'>) }) as ScheduleSlot
+        );
+        const cloudActivities = activitiesSnap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Omit<Activity, 'id'>) }) as Activity
+        );
+        const cloudGrades = gradesSnap.docs.map((d) => d.data() as GradeEntry);
+        const cloudAttendance = attendanceSnap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Omit<AttendanceRecord, 'id'>) }) as AttendanceRecord
+        );
+        const cloudAlerts = alertsSnap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const rawUpdated = raw.updatedAt;
+          const updatedAt =
+            rawUpdated &&
+            typeof rawUpdated === 'object' &&
+            typeof (rawUpdated as { toDate?: unknown }).toDate === 'function'
+              ? (rawUpdated as { toDate: () => Date }).toDate().toISOString().slice(0, 10)
+              : typeof rawUpdated === 'string'
+                ? rawUpdated
+                : new Date().toISOString().slice(0, 10);
+          return { ...raw, id: d.id, updatedAt } as EarlyAlertCase;
+        });
+
+        commitLocal((prev) => {
+          const rootData = rootSnap.exists() ? (rootSnap.data() as Record<string, unknown>) : null;
+          const rawEvalModel =
+            (rootData?.evaluationModel as EvaluationModel | undefined) ?? prev.evaluationModel;
+          const rawInstName =
+            (rootData?.institutionName as string | undefined) ?? prev.institutionName;
+          const normalizedInstName =
+            !rawInstName || rawInstName === LEGACY_SCHOOL_NAME ? DEFAULT_SCHOOL_NAME : rawInstName;
+          return {
+            ...prev,
+            institutionName: normalizedInstName,
+            academicYear: (rootData?.academicYear as string | undefined) ?? prev.academicYear,
+            activePeriodId: (rootData?.activePeriodId as string | undefined) ?? prev.activePeriodId,
+            evaluationModel: {
+              ...rawEvalModel,
+              mieeReinforcementMode: rawEvalModel?.mieeReinforcementMode ?? 'insumo_adicional',
+            },
+            mieeConfig:
+              (rootData?.mieeConfig as MieeConfig | undefined) ??
+              prev.mieeConfig ??
+              DEFAULT_ANDES_MIEE_CONFIG,
+            periods: Array.isArray(rootData?.periods)
+              ? (rootData.periods as SchoolState['periods'])
+              : prev.periods,
+            teachers: mergedTeachers,
+            courses: cloudCourses.length > 0 ? cloudCourses : prev.courses,
+            subjects: cloudSubjects.length > 0 ? cloudSubjects : prev.subjects,
+            students: cloudStudents.length > 0 ? cloudStudents : prev.students,
+            schedule: cloudSlots,
+            activities: cloudActivities,
+            grades: cloudGrades,
+            attendance: cloudAttendance,
+            earlyAlerts: cloudAlerts,
+          };
+        });
+
+        setActiveSchoolId(targetSchoolId);
+        setIsSchoolMemberView(true);
+        setMemberRole(memData.role ?? 'docente');
+        setMembershipReady(true);
+        setCloudHasData(true);
+
+        const matchedTeacher =
+          mergedTeachers.find((t) => (t.cedula ?? '').trim() === cleanCedula) ?? null;
+
+        if (!matchedTeacher) {
+          return {
+            teacher: {
+              id: `tch-${cleanCedula}`,
+              cedula: cleanCedula,
+              password: cleanPass,
+              fullName: `Docente ${cleanCedula}`,
+              title: 'Docente Institucional',
+              specialty: 'Educación General',
+              roles: [memData.role ?? 'docente'],
+            },
+            mode: 'cloud',
+          };
+        }
+        return { teacher: matchedTeacher, mode: 'cloud' };
+      } catch (err) {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/operation-not-allowed') {
+          const localFallback = findLocalMatch();
+          if (localFallback) {
+            return { teacher: localFallback, mode: 'local' };
+          }
+          return {
+            teacher: null,
+            mode: 'local',
+            error:
+              'El acceso directo por cédula requiere habilitar "Correo electrónico/contraseña" una sola vez en Firebase Console y sincronizar la nómina desde Coordinación.',
+          };
+        }
+        if (code === 'auth/network-request-failed') {
+          const localFallback = findLocalMatch();
+          if (localFallback) {
+            return { teacher: localFallback, mode: 'local' };
+          }
+          return {
+            teacher: null,
+            mode: 'local',
+            error: 'Sin conexión a internet para validar tu sesión en la nube.',
+          };
+        }
+        if (code === 'auth/too-many-requests') {
+          return {
+            teacher: null,
+            mode: 'local',
+            error: 'Demasiados intentos seguidos. Espera un minuto antes de intentar nuevamente.',
+          };
+        }
+        const localFallback = findLocalMatch();
+        if (localFallback) {
+          return { teacher: localFallback, mode: 'local' };
+        }
+        return {
+          teacher: null,
+          mode: 'local',
+          error:
+            code === 'auth/user-not-found'
+              ? 'Cédula o clave incorrectas, o el acceso aún no ha sido sincronizado desde Coordinación.'
+              : 'Número de cédula o clave incorrectos. Verifica tus credenciales.',
+        };
+      }
+    },
+    [commitLocal]
   );
 
   const resetDemoData = useCallback(() => {
@@ -5462,13 +6088,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         canManageDirectory,
         membershipReady,
         schoolMembers,
-        cloudConnected: Boolean(firebaseUser && firebaseUser.emailVerified && activeSchoolId),
+        cloudConnected: Boolean(isTrustedCloudUser(firebaseUser) && activeSchoolId),
         cloudHasData,
         cloudSyncing,
+        emailPasswordDisabled,
+        cedulaAccessProvisioning,
         pendingSyncCount,
         localSaveWarning,
         signInGoogle: signInWithGooglePopup,
         signOutGoogle: signOutFirebase,
+        signInWithCedulaCloud,
+        provisionTeacherAccess,
         authorizeSchoolMember,
         syncInitialDataToFirestore,
         refreshTeachersFromCloud,

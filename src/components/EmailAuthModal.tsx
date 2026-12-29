@@ -13,12 +13,23 @@ import { useSchool } from '../context/SchoolContext';
 interface EmailAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
+  allowGoogleAdmin?: boolean;
 }
 
 type AuthMode = 'signin' | 'signup' | 'reset';
 
-export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose }) => {
-  const { firebaseUser, cloudConnected, isSchoolMemberView, signOutGoogle } = useSchool();
+export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({
+  isOpen,
+  onClose,
+  allowGoogleAdmin = false,
+}) => {
+  const {
+    firebaseUser,
+    cloudConnected,
+    isSchoolMemberView,
+    signInGoogle,
+    signOutGoogle,
+  } = useSchool();
   const [mode, setMode] = useState<AuthMode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -101,6 +112,21 @@ export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose 
     }
   };
 
+  const handleAdminGoogleSignIn = async () => {
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      await signInGoogle();
+      setInfo('Sesión de administrador conectada en la nube.');
+      onClose();
+    } catch (err) {
+      setError(describeAuthError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
@@ -149,7 +175,9 @@ export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose 
                       ? isSchoolMemberView
                         ? 'Conectado como docente autorizado'
                         : 'Sesión verificada en la nube'
-                      : 'Correo pendiente de verificación'}
+                      : firebaseUser.emailVerified
+                        ? 'Correo verificado · Pendiente de autorización'
+                        : 'Correo pendiente de verificación'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-700 break-all">{firebaseUser.email}</p>
@@ -175,11 +203,15 @@ export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose 
                     )}
                   </button>
                 </div>
-                {!firebaseUser.emailVerified && (
+                {!firebaseUser.emailVerified ? (
                   <p className="text-[11px] text-amber-800 leading-relaxed pt-1">
                     Confirma el enlace que enviamos a tu correo y luego pulsa &ldquo;Ya verifiqué mi correo&rdquo;.
                   </p>
-                )}
+                ) : !cloudConnected ? (
+                  <p className="text-[11px] text-amber-800 leading-relaxed pt-1">
+                    Copia tu UID y compártelo con Coordinación Académica para que active tu acceso en &ldquo;Personal Activo&rdquo;.
+                  </p>
+                ) : null}
               </div>
 
               {!firebaseUser.emailVerified && (
@@ -355,6 +387,22 @@ export const EmailAuthModal: React.FC<EmailAuthModalProps> = ({ isOpen, onClose 
               <p className="text-[11px] text-slate-500 text-center leading-relaxed">
                 Toda la información guardada permanece segura en la institución aunque cierres sesión.
               </p>
+
+              {allowGoogleAdmin && (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleAdminGoogleSignIn()}
+                    className="w-full py-2 px-3 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors disabled:opacity-60"
+                  >
+                    Conectar con cuenta Google (Solo Administrador)
+                  </button>
+                  <p className="text-[10px] text-slate-400 text-center leading-snug">
+                    Opción exclusiva para el administrador principal; abrirá la verificación segura de Google para kinetic-nation-tv0ns.firebaseapp.com.
+                  </p>
+                </div>
+              )}
             </form>
           )}
         </div>

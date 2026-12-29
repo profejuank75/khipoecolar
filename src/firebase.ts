@@ -1,10 +1,12 @@
-import { initializeApp } from 'firebase/app';
+import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
+  Auth,
   browserLocalPersistence,
   createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  inMemoryPersistence,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -13,6 +15,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updatePassword,
   User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
@@ -154,6 +157,96 @@ export async function reloadCurrentUser(): Promise<User | null> {
   if (!auth.currentUser) return null;
   await reload(auth.currentUser);
   return auth.currentUser;
+}
+
+export const CEDULA_AUTH_DOMAIN = 'andescollege.khipu.ec';
+
+export function buildCedulaAuthEmail(cedula: string): string {
+  const clean = cedula.replace(/\D/g, '').slice(0, 10);
+  return `ci.${clean}@${CEDULA_AUTH_DOMAIN}`;
+}
+
+export function isCedulaAuthUser(user: User | null | undefined): boolean {
+  const email = user?.email?.toLowerCase() ?? '';
+  return email.startsWith('ci.') && email.endsWith(`@${CEDULA_AUTH_DOMAIN}`);
+}
+
+export function isTrustedCloudUser(user: User | null | undefined): boolean {
+  return Boolean(user && (user.emailVerified || isCedulaAuthUser(user)));
+}
+
+const PROVISIONER_APP_NAME = 'khipu-provisioner';
+let provisionerAuthInstance: Auth | null = null;
+let provisionMutex: Promise<unknown> = Promise.resolve();
+
+async function getProvisionerAuth(): Promise<Auth> {
+  if (!provisionerAuthInstance) {
+    const existingApp: FirebaseApp | undefined = getApps().find(
+      (a) => a.name === PROVISIONER_APP_NAME
+    );
+    const secApp = existingApp ?? initializeApp(firebaseConfig, PROVISIONER_APP_NAME);
+    const secAuth = getAuth(secApp);
+    await setPersistence(secAuth, inMemoryPersistence).catch(() => {});
+    provisionerAuthInstance = secAuth;
+  }
+  return provisionerAuthInstance;
+}
+
+export async function provisionCedulaAuthAccount(
+  cedula: string,
+  password?: string
+): Promise<{ uid: string; email: string; created: boolean }> {
+  const cleanCedula = cedula.replace(/\D/g, '').slice(0, 10);
+  if (cleanCedula.length !== 10) {
+    throw new Error('La cédula debe tener exactamente 10 dígitos.');
+  }
+  const email = buildCedulaAuthEmail(cleanCedula);
+  const cleanPass = (password ?? '').trim();
+  const targetPass = cleanPass.length >= 6 ? cleanPass : cleanCedula;
+
+  const task = async (): Promise<{ uid: string; email: string; created: boolean }> => {
+    const secAuth = await getProvisionerAuth();
+    try {
+      const cred = await createUserWithEmailAndPassword(secAuth, email, targetPass);
+      return { uid: cred.user.uid, email, created: true };
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code !== 'auth/email-already-in-use') {
+        throw err;
+      }
+      try {
+        const cred = await signInWithEmailAndPassword(secAuth, email, targetPass);
+        return { uid: cred.user.uid, email, created: false };
+      } catch (signInErr) {
+        const signInCode = (signInErr as { code?: string })?.code ?? '';
+        if (
+          (signInCode === 'auth/wrong-password' || signInCode === 'auth/invalid-credential') &&
+          targetPass !== cleanCedula
+        ) {
+          const cred = await signInWithEmailAndPassword(secAuth, email, cleanCedula);
+          await updatePassword(cred.user, targetPass).catch(() => {});
+          return { uid: cred.user.uid, email, created: false };
+        }
+        throw signInErr;
+      }
+    } finally {
+      await signOut(secAuth).catch(() => {});
+    }
+  };
+
+  const run = provisionMutex.then(task, task);
+  provisionMutex = run.catch(() => {});
+  return run;
+}
+
+export async function signInWithCedulaCredentials(
+  cedula: string,
+  password: string
+): Promise<User> {
+  const email = buildCedulaAuthEmail(cedula);
+  const cleanPass = password.trim();
+  const result = await signInWithEmailAndPassword(auth, email, cleanPass);
+  return result.user;
 }
 
 export async function signOutFirebase(): Promise<void> {

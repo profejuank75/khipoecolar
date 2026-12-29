@@ -3,10 +3,10 @@
 ## 1. Data Invariants
 1. Every document under `/schools/{schoolId}/...` belongs to a parent `/schools/{schoolId}` document owned by `ownerId == request.auth.uid` (or accessed by the bootstrapped admin `juanmontenegrolayedra@gmail.com` with `email_verified == true`).
 2. All single-document path IDs (`schoolId`, `teacherId`, `courseId`, `subjectId`, `studentId`, `slotId`, `activityId`, `gradeId`, `recordId`, `eventId`) MUST match `^[a-zA-Z0-9_\-]+$` and length `<= 128`.
-3. Every write operation requires an authenticated, email-verified user (`request.auth != null && request.auth.token.email_verified == true`).
+3. Owner/Admin and member-provisioning write operations require an authenticated, email-verified user (`request.auth != null && request.auth.token.email_verified == true`). Explicitly provisioned active school members (`/schools/{schoolId}/members/{uid}` with `active == true`, created only by a verified school owner or admin) may read and perform teacher-scoped writes in their authorized school subcollections.
 4. `ownerId` and `createdAt` are immutable after document creation (`incoming().ownerId == existing().ownerId`, `incoming().createdAt == existing().createdAt`).
 5. `createdAt == request.time` on `create`; `updatedAt == request.time` on `create` and `update`.
-6. Personally Identifiable Information (`students` guardian phone/email, `teachers` cedula) is strictly readable only by the school owner or verified admin; no blanket `isSignedIn()` reads or client-delegated list queries are permitted.
+6. Personally Identifiable Information (`students` guardian phone/email, `teachers` cedula) is strictly readable only by the verified school owner, verified admin, or an explicitly provisioned active school member; no blanket `isSignedIn()` reads or client-delegated list queries are permitted.
 7. Every `create` validates exact required and allowed keys (`hasAll` + `hasOnly`), preventing ghost/shadow fields.
 8. Every `update` validates `isValid[Entity](incoming())` and uses action-based `affectedKeys().hasOnly(...)` gates.
 

@@ -23,7 +23,7 @@ import {
 } from '../types/leccionario';
 import { loadInstitutionalEvents } from '../data/institutionalSchedule';
 import { useSchool } from '../context/SchoolContext';
-import { db } from '../firebase';
+import { db, isTrustedCloudUser } from '../firebase';
 
 const LECCIONARIO_STORAGE_KEY = 'khipuescolar_leccionario_v1';
 const LECCIONARIO_CHANNEL = 'khipuescolar_leccionario_sync_v1';
@@ -220,7 +220,7 @@ export function useLeccionario() {
 
   const upsertCloudItem = useCallback(
     async (kind: 'lesson' | 'document' | 'visit' | 'config', rawId: string, value: unknown) => {
-      if (!firebaseUser?.emailVerified || !activeSchoolId) return;
+      if (!isTrustedCloudUser(firebaseUser) || !activeSchoolId) return;
       const uid = activeSchoolId;
       const docId = toSafeItemId(rawId);
       const payload = JSON.stringify(value);
@@ -257,7 +257,7 @@ export function useLeccionario() {
     async (rawId: string) => {
       const docId = toSafeItemId(rawId);
       deletedIdsRef.current.add(docId);
-      if (!firebaseUser?.emailVerified || !activeSchoolId) return;
+      if (!isTrustedCloudUser(firebaseUser) || !activeSchoolId) return;
       const uid = activeSchoolId;
       try {
         await deleteDoc(doc(db, 'schools', uid, 'leccionarioItems', docId));
@@ -270,7 +270,7 @@ export function useLeccionario() {
 
   // Real-time Firestore listener for Leccionario items
   useEffect(() => {
-    if (!authReady || !membershipReady || !firebaseUser?.emailVerified || !activeSchoolId) return;
+    if (!authReady || !membershipReady || !isTrustedCloudUser(firebaseUser) || !activeSchoolId) return;
     const uid = activeSchoolId;
     const q = query(
       collection(db, 'schools', uid, 'leccionarioItems'),

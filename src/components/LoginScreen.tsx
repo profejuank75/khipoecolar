@@ -7,8 +7,8 @@ import {
   EyeOff,
   HelpCircle,
   KeyRound,
+  Loader2,
   Lock,
-  Mail,
   Smartphone,
   UserCheck,
 } from 'lucide-react';
@@ -18,6 +18,7 @@ import {
   USER_ROLE_LABELS,
   UserRole,
 } from '../types/education';
+import { useSchool } from '../context/SchoolContext';
 import { KhipuLogo } from './KhipuLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
@@ -52,10 +53,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLoginSuccess,
   onOpenFamilyMobile,
 }) => {
+  const { signInWithCedulaCloud } = useSchool();
   const [cedula, setCedula] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>('docente');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showNoticesModal, setShowNoticesModal] = useState(false);
   const [showEmailAuthModal, setShowEmailAuthModal] = useState(false);
@@ -132,41 +135,43 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       .toUpperCase();
   };
 
-  const validateCredentials = (): TeacherProfile | null => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setError(null);
+
     const cleanCedula = cedula.trim();
     const cleanPass = password.trim();
 
     if (!/^\d{10}$/.test(cleanCedula)) {
       setError('Ingresa un número de cédula válido de 10 dígitos.');
-      return null;
+      return;
     }
 
-    const found = teachers.find((t) => {
-      const storedCedula = (t.cedula ?? '').trim();
-      const storedPassword = (t.password || t.cedula || '').trim();
-      return storedCedula === cleanCedula && storedPassword === cleanPass;
-    });
-
-    if (!found) {
-      setError('Número de cédula o clave incorrectos. Verifica tus credenciales.');
-      return null;
+    if (!cleanPass) {
+      setError('Ingresa tu contraseña institucional.');
+      return;
     }
 
-    return found;
-  };
+    setSubmitting(true);
+    try {
+      const result = await signInWithCedulaCloud(cleanCedula, cleanPass);
+      if (!result.teacher) {
+        setError(
+          result.error ??
+            'Número de cédula o clave incorrectos. Verifica tus credenciales.'
+        );
+        return;
+      }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
+      const roleToUse: UserRole = result.teacher.roles.includes(selectedRole)
+        ? selectedRole
+        : result.teacher.roles[0];
 
-    const found = validateCredentials();
-    if (!found) return;
-
-    const roleToUse: UserRole = found.roles.includes(selectedRole)
-      ? selectedRole
-      : found.roles[0];
-
-    onLoginSuccess(found, roleToUse);
+      onLoginSuccess(result.teacher, roleToUse);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const fillTestCredentials = () => {
@@ -440,10 +445,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3 px-4 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors shadow-lg shadow-blue-600/20 inline-flex items-center justify-center gap-2"
+              disabled={submitting}
+              className="w-full py-3 px-4 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-65 rounded-xl transition-colors shadow-lg shadow-blue-600/20 inline-flex items-center justify-center gap-2"
             >
-              <span>ACCEDER A LA PLATAFORMA</span>
-              <ArrowRight className="w-4 h-4" />
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>CONECTANDO Y CARGANDO JORNADA...</span>
+                </>
+              ) : (
+                <>
+                  <span>ACCEDER A LA PLATAFORMA</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
             </button>
           </form>
 
@@ -467,10 +482,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowEmailAuthModal(true)}
-              className="w-full py-2.5 px-4 text-xs font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+              className="text-[11px] text-slate-500 hover:text-blue-700 hover:underline transition-colors"
             >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Ingresar con correo institucional</span>
+              ¿Coordinador con correo institucional o Google? Acceso avanzado
             </button>
             <div className="flex items-center justify-center gap-2">
               <HelpCircle className="w-4 h-4 text-blue-700" />

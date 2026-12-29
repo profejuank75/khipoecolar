@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { SchoolProvider, useSchool } from './context/SchoolContext';
+import { isCedulaAuthUser } from './firebase';
 import { DashboardOverview, PortalSection } from './components/DashboardOverview';
 import { CoursesAndStudents } from './components/CoursesAndStudents';
 import { ScheduleGenerator } from './components/ScheduleGenerator';
@@ -36,6 +37,7 @@ import { KhipuLogo } from './components/KhipuLogo';
 import { Avatar } from './components/Avatar';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { EmailAuthModal } from './components/EmailAuthModal';
 import {
   EarlyAlertPrefill,
   TeacherProfile,
@@ -78,12 +80,14 @@ function getInitialAppMode(): { mode: 'portal' | 'mobile'; studentId?: string } 
 const PlatformWorkspace: React.FC = () => {
   const {
     state,
+    firebaseUser,
+    isSchoolMemberView,
     cloudConnected,
     cloudHasData,
     cloudSyncing,
     pendingSyncCount,
     localSaveWarning,
-    signInGoogle,
+    signOutGoogle,
     syncInitialDataToFirestore,
     setActivePeriod,
     resetDemoData,
@@ -101,6 +105,7 @@ const PlatformWorkspace: React.FC = () => {
       : 'mis_cursos';
   });
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
+  const [showCloudAuthModal, setShowCloudAuthModal] = useState(false);
   const [focusedCourseId, setFocusedCourseId] = useState<string | undefined>(
     undefined
   );
@@ -148,6 +153,9 @@ const PlatformWorkspace: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    if (isCedulaAuthUser(firebaseUser)) {
+      await signOutGoogle().catch(() => {});
+    }
     saveSession(null);
     setFocusedCourseId(undefined);
     setFocusedSubjectId(undefined);
@@ -367,9 +375,9 @@ const PlatformWorkspace: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 ml-auto">
-              {/* Cloud Sync Status / Explicit Action */}
+              {/* Cloud Sync Status */}
               {cloudConnected ? (
-                cloudHasData ? (
+                cloudHasData || isSchoolMemberView ? (
                   <span className="text-xs font-medium text-emerald-700 inline-flex items-center gap-1.5 px-2 py-1">
                     <Cloud className="w-3.5 h-3.5" />
                     <span>
@@ -395,11 +403,11 @@ const PlatformWorkspace: React.FC = () => {
                     </span>
                   </button>
                 )
-              ) : (
+              ) : isManagementRole(activeRole) ? (
                 <button
                   type="button"
-                  onClick={() => signInGoogle().catch(() => {})}
-                  title="Conecta la cuenta Google del administrador una vez para activar guardado automático"
+                  onClick={() => setShowCloudAuthModal(true)}
+                  title="Conecta la cuenta Google de administrador para activar el respaldo y accesos por cédula en la nube"
                   className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Cloud className="w-3.5 h-3.5" />
@@ -409,7 +417,11 @@ const PlatformWorkspace: React.FC = () => {
                       : 'Conectar Nube (Auto-guardado)'}
                   </span>
                 </button>
-              )}
+              ) : pendingSyncCount > 0 ? (
+                <span className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                  {pendingSyncCount} cambio(s) en espera
+                </span>
+              ) : null}
               {localSaveWarning && (
                 <span className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
                   {localSaveWarning}
@@ -625,6 +637,11 @@ const PlatformWorkspace: React.FC = () => {
       )}
 
       <OfflineIndicator />
+      <EmailAuthModal
+        isOpen={showCloudAuthModal}
+        onClose={() => setShowCloudAuthModal(false)}
+        allowGoogleAdmin={Boolean(currentTeacher && isManagementRole(activeRole))}
+      />
     </div>
   );
 };
