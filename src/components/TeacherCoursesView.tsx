@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Bell,
@@ -15,6 +15,8 @@ import {
   Scale,
   ShieldAlert,
   PlayCircle,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import {
@@ -47,6 +49,36 @@ interface TeacherCoursesViewProps {
   onNavigateSection?: (section: string) => void;
 }
 
+const HONORIFIC_PREFIXES = new Set([
+  'lic.',
+  'lic',
+  'ing.',
+  'ing',
+  'msc.',
+  'msc',
+  'dr.',
+  'dr',
+  'dra.',
+  'dra',
+  'prof.',
+  'prof',
+  'tlgo.',
+  'tlgo',
+  'abg.',
+  'abg',
+  'arq.',
+  'arq',
+  'psic.',
+  'psic',
+]);
+
+function getTeacherShortLabel(fullName: string): string {
+  const tokens = fullName.trim().split(/\s+/).filter(Boolean);
+  const meaningful = tokens.filter((t) => !HONORIFIC_PREFIXES.has(t.toLowerCase()));
+  if (meaningful.length >= 2) return `${meaningful[0]} ${meaningful[1]}`;
+  return meaningful[0] ?? tokens[0] ?? 'Docente';
+}
+
 export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   teacher,
   onOpenCourseActivities,
@@ -57,9 +89,7 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 }) => {
   const { state } = useSchool();
   const [searchTerm, setSearchTerm] = useState('');
-  const [stageFilter, setStageFilter] = useState<
-    'all' | 'egb_inicial_media' | 'egb_superior_bgu'
-  >('all');
+  const [activeCourseFilter, setActiveCourseFilter] = useState<string>('all');
   const [selectedYear, setSelectedYear] = useState('2026 - 2027');
   const [selectedSchool, setSelectedSchool] = useState(
     state.institutionName || 'Unidad Educativa Andes College'
@@ -73,12 +103,61 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   );
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
   const [showNormativaModal, setShowNormativaModal] = useState(false);
+  const [openHeaderPanel, setOpenHeaderPanel] = useState<'notifications' | 'pending_work' | null>(null);
+  const headerPopoverRef = useRef<HTMLDivElement | null>(null);
+  const seenStorageKey = `khipu_seen_notifs_${teacher.id}`;
+  const [seenNotifIds, setSeenNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`khipu_seen_notifs_${teacher.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(seenStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setSeenNotifIds(Array.isArray(parsed) ? parsed : []);
+      } else {
+        setSeenNotifIds([]);
+      }
+    } catch {
+      setSeenNotifIds([]);
+    }
+    setActiveCourseFilter('all');
+    setOpenHeaderPanel(null);
+  }, [seenStorageKey]);
 
   useEffect(() => {
     return subscribeInstitutionalEvents((updated) => {
       setInstitutionalEvents(updated);
     });
   }, []);
+
+  useEffect(() => {
+    if (!openHeaderPanel) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (headerPopoverRef.current && !headerPopoverRef.current.contains(e.target as Node)) {
+        setOpenHeaderPanel(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenHeaderPanel(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openHeaderPanel]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, InstitutionalEvent[]>();
@@ -130,8 +209,17 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
     ? state.courses.find((c) => c.id === teacher.tutorCourseId)
     : undefined;
 
-  const teacherSubjectIds = new Set(
-    state.subjects.filter((s) => s.teacherId === teacher.id).map((s) => s.id)
+  const teacherSubjects = useMemo(
+    () => state.subjects.filter((s) => s.teacherId === teacher.id),
+    [state.subjects, teacher.id]
+  );
+  const teacherSubjectIds = useMemo(
+    () => new Set(teacherSubjects.map((s) => s.id)),
+    [teacherSubjects]
+  );
+  const teacherCourseIds = useMemo(
+    () => new Set(teacherSubjects.map((s) => s.courseId)),
+    [teacherSubjects]
   );
   const teacherAlertCount = (state.earlyAlerts ?? []).filter((a) =>
     teacherSubjectIds.has(a.subjectId)
@@ -139,20 +227,61 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
   const activePeriodShort =
     state.periods.find((p) => p.id === state.activePeriodId)?.shortName ?? 'Trimestre';
 
-  // Get assigned subjects
-  const assignedItems = state.subjects
-    .filter((sub) => sub.teacherId === teacher.id)
-    .map((sub) => {
-      const course = state.courses.find((c) => c.id === sub.courseId);
-      return { subject: sub, course };
-    })
-    .filter((item): item is { subject: typeof item.subject; course: NonNullable<typeof item.course> } =>
-      Boolean(item.course)
-    )
-    .sort((a, b) => a.course.order - b.course.order)
-    .filter(({ course }) => {
-      if (stageFilter === 'all') return true;
-      return course.stage === stageFilter;
+  // Build dynamic filter options solely from this teacher's assigned workload
+  const teacherCourseEntries = useMemo(
+    () =>
+      teacherSubjects
+        .map((sub) => {
+          const course = state.courses.find((c) => c.id === sub.courseId);
+          return course ? { subject: sub, course } : null;
+        })
+        .filter((item): item is { subject: (typeof teacherSubjects)[number]; course: (typeof state.courses)[number] } =>
+          Boolean(item)
+        )
+        .sort((a, b) => a.course.order - b.course.order),
+    [teacherSubjects, state.courses]
+  );
+
+  const dynamicFilterTabs = useMemo(() => {
+    const distinctSubjects = Array.from(
+      new Set(teacherCourseEntries.map((item) => item.subject.name))
+    );
+    const schoolItems = teacherCourseEntries.filter(
+      (item) => item.course.stage === 'egb_inicial_media'
+    );
+    const collegeItems = teacherCourseEntries.filter(
+      (item) => item.course.stage === 'egb_superior_bgu'
+    );
+
+    if (distinctSubjects.length > 1) {
+      return distinctSubjects.map((subName) => ({
+        key: `subj:${subName}`,
+        label: `${subName} (${teacherCourseEntries.filter((i) => i.subject.name === subName).length})`,
+      }));
+    }
+
+    if (schoolItems.length > 0 && collegeItems.length > 0) {
+      const baseName = distinctSubjects[0] ?? 'Básica';
+      return [
+        { key: 'stage:egb_inicial_media', label: `${baseName} (1.º–7.º)` },
+        { key: 'stage:egb_superior_bgu', label: `${baseName} (8.º–3.º)` },
+      ];
+    }
+
+    return [];
+  }, [teacherCourseEntries]);
+
+  // Get assigned subjects matching current search & dynamic filter
+  const assignedItems = teacherCourseEntries
+    .filter(({ subject, course }) => {
+      if (activeCourseFilter === 'all') return true;
+      if (activeCourseFilter.startsWith('subj:')) {
+        return subject.name === activeCourseFilter.slice(5);
+      }
+      if (activeCourseFilter.startsWith('stage:')) {
+        return course.stage === activeCourseFilter.slice(6);
+      }
+      return true;
     })
     .filter(({ subject, course }) => {
       if (!searchTerm.trim()) return true;
@@ -163,6 +292,232 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
         course.level.toLowerCase().includes(q)
       );
     });
+
+  // Real notifications for the Bell button: institutional calendar milestones (next 14 days),
+  // pending parent justifications, active RAT cases needing attention, and recent institutional events
+  const institutionalNotifications = useMemo(() => {
+    const todayIso = calendarGridData.todayIso;
+    const horizonDate = new Date();
+    horizonDate.setDate(horizonDate.getDate() + 14);
+    const horizonIso = formatDateISO(
+      horizonDate.getFullYear(),
+      horizonDate.getMonth(),
+      horizonDate.getDate()
+    );
+
+    const items: Array<{
+      id: string;
+      kind: 'cronograma' | 'justificacion' | 'rat' | 'evento';
+      title: string;
+      detail: string;
+      dateLabel: string;
+      actionLabel: string;
+      onAction: () => void;
+    }> = [];
+
+    // 1. Pending parent attendance justifications in teacher's courses / tutor course
+    state.attendance
+      .filter(
+        (a) =>
+          a.justificationRequest &&
+          a.justificationStatus === 'pendiente' &&
+          (teacherCourseIds.has(a.courseId) || teacher.tutorCourseId === a.courseId)
+      )
+      .slice(0, 5)
+      .forEach((a) => {
+        const st = state.students.find((s) => s.id === a.studentId);
+        const crs = state.courses.find((c) => c.id === a.courseId);
+        items.push({
+          id: `just-${a.id}`,
+          kind: 'justificacion',
+          title: `Justificación pendiente · ${st?.fullName ?? 'Estudiante'}`,
+          detail: `${crs?.shortName ?? ''} · "${a.justificationRequest}"`,
+          dateLabel: a.date,
+          actionLabel: 'Revisar',
+          onAction: () => {
+            setOpenHeaderPanel(null);
+            onOpenCourseAttendance(a.courseId);
+          },
+        });
+      });
+
+    // 2. Active RAT cases in teacher's subjects needing guardian notice or final score
+    (state.earlyAlerts ?? [])
+      .filter(
+        (al) =>
+          (teacherSubjectIds.has(al.subjectId) || teacher.tutorCourseId === al.courseId) &&
+          (!al.notifGuardian || al.finalScore === null)
+      )
+      .slice(0, 5)
+      .forEach((al) => {
+        const st = state.students.find((s) => s.id === al.studentId);
+        const subj = state.subjects.find((s) => s.id === al.subjectId);
+        items.push({
+          id: `rat-${al.id}-${al.notifGuardian ? 'g' : 'p'}`,
+          kind: 'rat',
+          title: `${al.alertNumber} · ${st?.fullName ?? 'Estudiante'}`,
+          detail: `${subj?.name ?? 'Asignatura'} · Nota ${al.initialScore.toFixed(2)} (${
+            !al.notifGuardian ? 'Pendiente notificar PPFF' : 'Refuerzo en curso'
+          })`,
+          dateLabel: al.updatedAt,
+          actionLabel: 'Abrir RAT',
+          onAction: () => {
+            setOpenHeaderPanel(null);
+            onNavigateSection?.('alertas');
+          },
+        });
+      });
+
+    // 3. Upcoming institutional calendar milestones (today to +14 days)
+    institutionalEvents
+      .filter((ev) => ev.date >= todayIso && ev.date <= horizonIso)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 6)
+      .forEach((ev) => {
+        items.push({
+          id: `cal-${ev.id}`,
+          kind: 'cronograma',
+          title: `${ev.category}: ${ev.title}`,
+          detail: ev.date === todayIso ? 'Hito institucional programado para hoy' : 'Próximo hito del cronograma institucional',
+          dateLabel: ev.date,
+          actionLabel: 'Ver fecha',
+          onAction: () => {
+            setOpenHeaderPanel(null);
+            setSelectedCalendarDate(ev.date);
+          },
+        });
+      });
+
+    // 4. Recent institutional/cloud sync notices matching teacher courses or general announcements
+    state.realtimeEvents.slice(0, 6).forEach((rt) => {
+      const relevant =
+        !rt.courseId ||
+        rt.courseId === 'all' ||
+        teacherCourseIds.has(rt.courseId) ||
+        teacher.tutorCourseId === rt.courseId;
+      if (!relevant) return;
+      const crs = state.courses.find((c) => c.id === rt.courseId);
+      items.push({
+        id: `rt-${rt.id}`,
+        kind: 'evento',
+        title: rt.title,
+        detail: `${crs?.shortName ?? 'Institucional'} · ${rt.detail}`,
+        dateLabel: (rt.timestamp ?? '').slice(0, 10) || todayIso,
+        actionLabel: 'Ir',
+        onAction: () => {
+          setOpenHeaderPanel(null);
+          onNavigateSection?.(
+            rt.category === 'asistencia' || rt.category === 'justificacion'
+              ? 'asistencia'
+              : rt.category === 'nota'
+                ? 'notas'
+                : rt.category === 'alerta'
+                  ? 'alertas'
+                  : rt.category === 'horario'
+                    ? 'horarios'
+                    : 'actividades'
+          );
+        },
+      });
+    });
+
+    return items;
+  }, [
+    calendarGridData.todayIso,
+    state.attendance,
+    state.students,
+    state.courses,
+    state.earlyAlerts,
+    state.subjects,
+    state.realtimeEvents,
+    institutionalEvents,
+    teacherCourseIds,
+    teacherSubjectIds,
+    teacher.tutorCourseId,
+    onOpenCourseAttendance,
+    onNavigateSection,
+  ]);
+
+  const unreadNotificationsCount = institutionalNotifications.filter(
+    (n) => !seenNotifIds.includes(n.id)
+  ).length;
+
+  const markNotificationsAsRead = () => {
+    const allIds = Array.from(
+      new Set([...seenNotifIds, ...institutionalNotifications.map((n) => n.id)])
+    ).slice(-120);
+    setSeenNotifIds(allIds);
+    try {
+      localStorage.setItem(seenStorageKey, JSON.stringify(allIds));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // Real pending grading alerts (ungraded activities & student app deliveries) for MessageSquare button
+  const pendingWorkAlerts = useMemo(() => {
+    const todayIso = calendarGridData.todayIso;
+    return state.activities
+      .filter(
+        (act) =>
+          act.periodId === state.activePeriodId &&
+          teacherSubjectIds.has(act.subjectId)
+      )
+      .map((act) => {
+        const course = state.courses.find((c) => c.id === act.courseId);
+        const subject = state.subjects.find((s) => s.id === act.subjectId);
+        const courseStudents = state.students.filter((s) => s.courseId === act.courseId);
+        const totalStudents = courseStudents.length;
+        if (totalStudents === 0) return null;
+
+        let gradedCount = 0;
+        let submittedUngradedCount = 0;
+        for (const st of courseStudents) {
+          const grade = state.grades.find(
+            (g) => g.activityId === act.id && g.studentId === st.id
+          );
+          const hasScore = grade?.score !== null && grade?.score !== undefined;
+          if (hasScore) {
+            gradedCount += 1;
+          } else if (grade?.submittedByStudent) {
+            submittedUngradedCount += 1;
+          }
+        }
+        const missingCount = totalStudents - gradedCount;
+        if (missingCount <= 0) return null;
+
+        return {
+          activityId: act.id,
+          courseId: act.courseId,
+          subjectId: act.subjectId,
+          title: act.title,
+          courseName: course?.shortName ?? course?.name ?? 'Curso',
+          subjectName: subject?.name ?? 'Asignatura',
+          dueDate: act.dueDate,
+          missingCount,
+          totalStudents,
+          submittedUngradedCount,
+          isOverdue: act.dueDate < todayIso,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .sort((a, b) => {
+        if (b.submittedUngradedCount !== a.submittedUngradedCount) {
+          return b.submittedUngradedCount - a.submittedUngradedCount;
+        }
+        if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+        return a.dueDate.localeCompare(b.dueDate);
+      });
+  }, [
+    calendarGridData.todayIso,
+    state.activities,
+    state.activePeriodId,
+    state.courses,
+    state.subjects,
+    state.students,
+    state.grades,
+    teacherSubjectIds,
+  ]);
 
   const totalWeeklyHours = state.subjects
     .filter((s) => s.teacherId === teacher.id)
@@ -392,45 +747,37 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar curso, asignatura (ej. Robótica, Computación, 1.º BGU)..."
+              placeholder="Buscar entre tus cursos y asignaturas..."
               className="w-full pl-10 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl self-start">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl self-start">
             <button
               type="button"
-              onClick={() => setStageFilter('all')}
+              onClick={() => setActiveCourseFilter('all')}
               className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                stageFilter === 'all'
+                activeCourseFilter === 'all'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Todos ({state.subjects.filter(s => s.teacherId === teacher.id).length})
+              Todos ({teacherSubjects.length})
             </button>
-            <button
-              type="button"
-              onClick={() => setStageFilter('egb_inicial_media')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                stageFilter === 'egb_inicial_media'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Computación (1.º–7.º)
-            </button>
-            <button
-              type="button"
-              onClick={() => setStageFilter('egb_superior_bgu')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                stageFilter === 'egb_superior_bgu'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Robótica (8.º–3.º)
-            </button>
+            {dynamicFilterTabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveCourseFilter(tab.key)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  activeCourseFilter === tab.key
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -447,12 +794,35 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
           {assignedItems.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
-              <p className="text-sm font-medium text-slate-900">
-                No se encontraron cursos con ese filtro
-              </p>
-              <p className="text-xs text-slate-500">
-                Cambia la búsqueda o revisa la asignación en Coordinación.
-              </p>
+              {teacherSubjects.length === 0 ? (
+                <>
+                  <p className="text-sm font-semibold text-slate-900">
+                    Aún no tienes cursos ni materias asignadas en tu Carga Horaria
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Cuando Coordinación Académica o Secretaría te asigne tus cursos y asignaturas,
+                    aparecerán aquí automáticamente para gestionar tareas, notas y asistencia.
+                  </p>
+                  {teacher.roles.some(isManagementRole) && (
+                    <button
+                      type="button"
+                      onClick={onSwitchToCoordinator}
+                      className="mt-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5"
+                    >
+                      Ir a Carga Horaria
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-slate-900">
+                    No se encontraron cursos con ese filtro
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Limpia la búsqueda o selecciona &ldquo;Todos&rdquo; para ver tus cursos asignados.
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -601,32 +971,228 @@ export const TeacherCoursesView: React.FC<TeacherCoursesViewProps> = ({
 
       {/* Right Column: Top Bar Icons, Mini Calendar & Upcoming Events */}
       <aside className="lg:col-span-3 space-y-6">
-        {/* Top Header Icons (Bell & Messages) */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm flex items-center justify-between">
+        {/* Top Header Icons (Bell & Pending Ungraded Alerts) */}
+        <div
+          ref={headerPopoverRef}
+          className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm flex items-center justify-between relative"
+        >
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 relative transition-colors"
-              title="Notificaciones"
+              onClick={() => {
+                const next =
+                  openHeaderPanel === 'notifications' ? null : 'notifications';
+                setOpenHeaderPanel(next);
+                if (next === 'notifications' && unreadNotificationsCount > 0) {
+                  markNotificationsAsRead();
+                }
+              }}
+              aria-expanded={openHeaderPanel === 'notifications'}
+              title={
+                unreadNotificationsCount > 0
+                  ? `${unreadNotificationsCount} notificación(es) institucional(es) nueva(s)`
+                  : 'Notificaciones institucionales'
+              }
+              className={`p-2 rounded-xl relative transition-colors ${
+                openHeaderPanel === 'notifications'
+                  ? 'bg-red-50 text-red-700 ring-1 ring-red-200'
+                  : unreadNotificationsCount > 0
+                    ? 'bg-red-50/70 hover:bg-red-100/80 text-red-700'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600'
+              }`}
             >
               <Bell className="w-4 h-4" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-mono font-bold flex items-center justify-center leading-none">
+                  {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                </span>
+              )}
             </button>
+
             <button
               type="button"
-              className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 relative transition-colors"
-              title="Mensajes"
+              onClick={() =>
+                setOpenHeaderPanel((curr) =>
+                  curr === 'pending_work' ? null : 'pending_work'
+                )
+              }
+              aria-expanded={openHeaderPanel === 'pending_work'}
+              title={
+                pendingWorkAlerts.length > 0
+                  ? `${pendingWorkAlerts.length} actividad(es) pendiente(s) de calificar`
+                  : 'Trabajos por calificar'
+              }
+              className={`p-2 rounded-xl relative transition-colors ${
+                openHeaderPanel === 'pending_work'
+                  ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
+                  : pendingWorkAlerts.length > 0
+                    ? 'bg-blue-50/70 hover:bg-blue-100/80 text-blue-700'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600'
+              }`}
             >
               <MessageSquare className="w-4 h-4" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-blue-500" />
+              {pendingWorkAlerts.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-blue-700 text-white text-[10px] font-mono font-bold flex items-center justify-center leading-none">
+                  {pendingWorkAlerts.length > 9 ? '9+' : pendingWorkAlerts.length}
+                </span>
+              )}
             </button>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-2 min-w-0">
             <Avatar name={teacher.fullName} src={teacher.avatarUrl} size="sm" />
-            <span className="text-xs font-semibold text-slate-900 truncate max-w-[100px]">
-              {teacher.fullName.split(' ')[0]}
+            <span
+              className="text-xs font-semibold text-slate-900 truncate max-w-[130px]"
+              title={teacher.fullName}
+            >
+              {getTeacherShortLabel(teacher.fullName)}
             </span>
           </div>
+
+          {/* Interactive Notifications Popover */}
+          {openHeaderPanel === 'notifications' && (
+            <div className="absolute top-full right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-xl z-30 overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Notificaciones Institucionales
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Cronograma, justificaciones y avisos recientes
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenHeaderPanel(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
+                  aria-label="Cerrar notificaciones"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                {institutionalNotifications.length === 0 ? (
+                  <div className="p-6 text-center space-y-1">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
+                    <p className="text-xs font-medium text-slate-800">
+                      Sin notificaciones pendientes
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Cuando haya comunicados del cronograma, justificaciones o alertas RAT aparecerán aquí.
+                    </p>
+                  </div>
+                ) : (
+                  institutionalNotifications.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3.5 hover:bg-slate-50/80 transition-colors flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs font-semibold text-slate-900 leading-snug">
+                          {item.title}
+                        </div>
+                        <p className="text-[11px] text-slate-600 line-clamp-2">
+                          {item.detail}
+                        </p>
+                        <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                          {item.dateLabel}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={item.onAction}
+                        className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        {item.actionLabel}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Interactive Pending Grading & Deliveries Popover */}
+          {openHeaderPanel === 'pending_work' && (
+            <div className="absolute top-full right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-xl z-30 overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Alertas de Trabajos por Calificar
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    {activePeriodShort} · Actividades y entregas pendientes de nota
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenHeaderPanel(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
+                  aria-label="Cerrar alertas de trabajos"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                {pendingWorkAlerts.length === 0 ? (
+                  <div className="p-6 text-center space-y-1">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
+                    <p className="text-xs font-medium text-slate-800">
+                      Todo calificado al día
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      No tienes tareas, lecciones ni entregas pendientes de calificación en {activePeriodShort}.
+                    </p>
+                  </div>
+                ) : (
+                  pendingWorkAlerts.map((item) => (
+                    <div
+                      key={item.activityId}
+                      className="p-3.5 hover:bg-slate-50/80 transition-colors flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {item.courseName} · {item.subjectName}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono font-semibold tabular-nums ${
+                              item.isOverdue
+                                ? 'bg-red-50 text-red-700 border border-red-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {item.missingCount}/{item.totalStudents} sin calificar
+                          </span>
+                          {item.submittedUngradedCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold tabular-nums">
+                              {item.submittedUngradedCount} entregada(s) en App
+                            </span>
+                          )}
+                          <span className="font-mono text-slate-400 tabular-nums">
+                            {item.dueDate}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenHeaderPanel(null);
+                          onOpenCourseGrades(item.courseId, item.subjectId);
+                        }}
+                        className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        Calificar
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Interactive Calendar Widget */}
