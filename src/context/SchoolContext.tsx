@@ -42,6 +42,7 @@ import {
   Subject,
   TeacherProfile,
   UserRole,
+  isManagementRole,
 } from '../types/education';
 import { INITIAL_SCHOOL_STATE } from '../data/seedData';
 import {
@@ -285,6 +286,8 @@ interface SchoolMemberRecord {
   cedula: string;
   role: UserRole;
   active: boolean;
+  studentId?: string;
+  courseId?: string;
 }
 
 interface SchoolContextValue {
@@ -294,6 +297,8 @@ interface SchoolContextValue {
   firebaseUser: User | null;
   activeSchoolId: string | null;
   isSchoolMemberView: boolean;
+  memberStudentId: string | null;
+  memberCourseId: string | null;
   canManageDirectory: boolean;
   membershipReady: boolean;
   schoolMembers: SchoolMemberRecord[];
@@ -304,6 +309,9 @@ interface SchoolContextValue {
   cedulaAccessProvisioning: boolean;
   cedulaProvisionError: string | null;
   cedulaProvisionFailedCount: number;
+  studentAccessProvisioning: boolean;
+  studentProvisionError: string | null;
+  studentProvisionFailedCount: number;
   pendingSyncCount: number;
   localSaveWarning: string | null;
   signInGoogle: () => Promise<User>;
@@ -313,11 +321,22 @@ interface SchoolContextValue {
     password: string
   ) => Promise<{
     teacher: TeacherProfile | null;
+    student?: Student | null;
+    role?: UserRole;
     mode: 'cloud' | 'local';
     error?: string;
   }>;
   provisionTeacherAccess: (
     teachersList?: TeacherProfile[],
+    options?: { force?: boolean }
+  ) => Promise<{
+    provisioned: number;
+    alreadyActive: number;
+    failed: number;
+    operationNotAllowed: boolean;
+  }>;
+  provisionStudentAccess: (
+    studentsList?: Student[],
     options?: { force?: boolean }
   ) => Promise<{
     provisioned: number;
@@ -331,6 +350,8 @@ interface SchoolContextValue {
     cedula: string;
     role: UserRole;
     active: boolean;
+    studentId?: string;
+    courseId?: string;
   }) => Promise<void>;
   syncInitialDataToFirestore: () => Promise<void>;
   refreshTeachersFromCloud: () => Promise<{
@@ -402,6 +423,11 @@ interface SchoolContextValue {
     observation?: string
   ) => void;
   toggleStudentSubmission: (studentId: string, activityId: string) => void;
+  submitStudentEvidence: (
+    studentId: string,
+    activityId: string,
+    encryptedEvidenceTxt: string
+  ) => void;
   markAttendance: (
     courseId: string,
     studentId: string,
@@ -733,6 +759,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeSchoolId, setActiveSchoolId] = useState<string | null>(null);
   const [isSchoolMemberView, setIsSchoolMemberView] = useState(false);
   const [memberRole, setMemberRole] = useState<UserRole | null>(null);
+  const [memberStudentId, setMemberStudentId] = useState<string | null>(null);
+  const [memberCourseId, setMemberCourseId] = useState<string | null>(null);
   const [membershipReady, setMembershipReady] = useState(false);
   const [schoolMembers, setSchoolMembers] = useState<SchoolMemberRecord[]>([]);
   const [schoolMembersLoaded, setSchoolMembersLoaded] = useState(false);
@@ -740,6 +768,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [cedulaAccessProvisioning, setCedulaAccessProvisioning] = useState(false);
   const [cedulaProvisionError, setCedulaProvisionError] = useState<string | null>(null);
   const [cedulaProvisionFailedCount, setCedulaProvisionFailedCount] = useState(0);
+  const [studentAccessProvisioning, setStudentAccessProvisioning] = useState(false);
+  const [studentProvisionError, setStudentProvisionError] = useState<string | null>(null);
+  const [studentProvisionFailedCount, setStudentProvisionFailedCount] = useState(0);
   const canManageDirectory =
     !isSchoolMemberView ||
     memberRole === 'coordinador' ||
@@ -747,6 +778,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     memberRole === 'rector';
   const canManageDirectoryRef = useRef<boolean>(canManageDirectory);
   canManageDirectoryRef.current = canManageDirectory;
+  const memberRoleRef = useRef<UserRole | null>(memberRole);
+  memberRoleRef.current = memberRole;
+  const memberStudentIdRef = useRef<string | null>(memberStudentId);
+  memberStudentIdRef.current = memberStudentId;
+  const memberCourseIdRef = useRef<string | null>(memberCourseId);
+  memberCourseIdRef.current = memberCourseId;
   const [cloudHasData, setCloudHasData] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(
@@ -763,6 +800,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const schoolMembersRef = useRef<SchoolMemberRecord[]>(schoolMembers);
   schoolMembersRef.current = schoolMembers;
   const attemptedProvisionKeysRef = useRef<Set<string>>(new Set());
+  const attemptedStudentProvisionKeysRef = useRef<Set<string>>(new Set());
   const forceProvisionCedulasRef = useRef<Set<string>>(new Set());
   const emailPasswordDisabledRef = useRef<boolean>(false);
 
@@ -847,6 +885,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveSchoolId(null);
       setIsSchoolMemberView(false);
       setMemberRole(null);
+      setMemberStudentId(null);
+      setMemberCourseId(null);
       setSchoolMembers([]);
       setSchoolMembersLoaded(false);
       setMembershipReady(true);
@@ -862,7 +902,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const memSnap = await getDoc(doc(db, 'userMemberships', activeUser.uid));
         if (cancelled) return;
         if (memSnap.exists()) {
-          const data = memSnap.data() as { schoolId?: string; active?: boolean; role?: UserRole };
+          const data = memSnap.data() as {
+            schoolId?: string;
+            active?: boolean;
+            role?: UserRole;
+            studentId?: string;
+            courseId?: string;
+          };
           if (
             data.active === true &&
             typeof data.schoolId === 'string' &&
@@ -872,6 +918,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             setActiveSchoolId(data.schoolId);
             setIsSchoolMemberView(true);
             setMemberRole(data.role ?? 'docente');
+            setMemberStudentId(typeof data.studentId === 'string' ? data.studentId : null);
+            setMemberCourseId(typeof data.courseId === 'string' ? data.courseId : null);
             setMembershipReady(true);
             return;
           }
@@ -884,10 +932,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setActiveSchoolId(null);
           setIsSchoolMemberView(false);
           setMemberRole(null);
+          setMemberStudentId(null);
+          setMemberCourseId(null);
         } else {
           setActiveSchoolId(activeUser.uid);
           setIsSchoolMemberView(false);
           setMemberRole(null);
+          setMemberStudentId(null);
+          setMemberCourseId(null);
         }
         setMembershipReady(true);
       }
@@ -898,13 +950,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [authReady, firebaseUser]);
 
-  // Listen to authorized school members list (verified owner/admin only)
+  // Listen to authorized school members list (owner/admin or institutional managers)
   useEffect(() => {
-    if (!authReady || !membershipReady || !firebaseUser?.emailVerified || !activeSchoolId || isSchoolMemberView) {
+    const canListMembers =
+      authReady &&
+      membershipReady &&
+      isTrustedCloudUser(firebaseUser) &&
+      Boolean(activeSchoolId) &&
+      (!isSchoolMemberView || (memberRole !== null && isManagementRole(memberRole)));
+    if (!canListMembers || !activeSchoolId) {
       setSchoolMembersLoaded(false);
       return;
     }
-    const q = query(collection(db, 'schools', activeSchoolId, 'members'), limit(200));
+    const q = query(collection(db, 'schools', activeSchoolId, 'members'), limit(300));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -916,6 +974,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             cedula: typeof data.cedula === 'string' ? data.cedula : '',
             role: (data.role as UserRole) ?? 'docente',
             active: data.active !== false,
+            ...(typeof data.studentId === 'string' ? { studentId: data.studentId } : {}),
+            ...(typeof data.courseId === 'string' ? { courseId: data.courseId } : {}),
           };
         });
         setSchoolMembers(list);
@@ -926,7 +986,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     );
     return unsub;
-  }, [authReady, membershipReady, firebaseUser, activeSchoolId, isSchoolMemberView]);
+  }, [authReady, membershipReady, firebaseUser, activeSchoolId, isSchoolMemberView, memberRole]);
 
   const authorizeSchoolMember = useCallback(
     async (input: {
@@ -935,15 +995,29 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cedula: string;
       role: UserRole;
       active: boolean;
+      studentId?: string;
+      courseId?: string;
     }) => {
-      if (!firebaseUser?.emailVerified || !activeSchoolId || isSchoolMemberView) {
-        throw new Error('Solo el coordinador o administrador conectado puede autorizar correos docentes.');
+      const canAuthStudentAsManager =
+        Boolean(firebaseUser) && canManageDirectoryRef.current && input.role === 'estudiante';
+      if (
+        (!firebaseUser?.emailVerified || isSchoolMemberView) &&
+        !canAuthStudentAsManager
+      ) {
+        throw new Error(
+          input.role === 'estudiante'
+            ? 'Solo Autoridades (Rector, Coordinador o Secretaría) conectadas a la nube pueden gestionar accesos de estudiantes.'
+            : 'Solo el coordinador o administrador conectado puede autorizar correos docentes.'
+        );
+      }
+      if (!activeSchoolId) {
+        throw new Error('Conecta la nube institucional antes de gestionar accesos.');
       }
       const cleanUid = input.memberUid.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
       const cleanEmail = input.email.trim().toLowerCase().slice(0, 160);
       const cleanCedula = input.cedula.replace(/\D/g, '').slice(0, 10);
       if (cleanUid.length < 6) {
-        throw new Error('Ingresa un UID válido del docente (se muestra al registrarse con su correo).');
+        throw new Error('Ingresa un UID válido (se muestra al registrar la cuenta).');
       }
       if (!cleanEmail.includes('@') || cleanEmail.length < 5) {
         throw new Error('Ingresa un correo electrónico válido.');
@@ -951,11 +1025,21 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (cleanCedula.length !== 10) {
         throw new Error('Ingresa una cédula válida de 10 dígitos.');
       }
+      const cleanStudentId = input.studentId ? normalizeSlotIdPart(input.studentId) : undefined;
+      const cleanCourseId = input.courseId ? normalizeSlotIdPart(input.courseId) : undefined;
+      if (input.role === 'estudiante' && (!cleanStudentId || !cleanCourseId)) {
+        throw new Error('El perfil estudiante requiere studentId y courseId válidos.');
+      }
 
       const memberRef = doc(db, 'schools', activeSchoolId, 'members', cleanUid);
       const lookupRef = doc(db, 'userMemberships', cleanUid);
       const [memberSnap, lookupSnap] = await Promise.all([getDoc(memberRef), getDoc(lookupRef)]);
       const batch = writeBatch(db);
+
+      const studentFields =
+        input.role === 'estudiante' && cleanStudentId && cleanCourseId
+          ? { studentId: cleanStudentId, courseId: cleanCourseId }
+          : {};
 
       if (memberSnap.exists()) {
         batch.update(memberRef, {
@@ -963,6 +1047,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cedula: cleanCedula,
           role: input.role,
           active: input.active,
+          ...studentFields,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -972,6 +1057,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cedula: cleanCedula,
           role: input.role,
           active: input.active,
+          ...studentFields,
           ownerId: activeSchoolId,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -989,6 +1075,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cedula: cleanCedula,
           role: input.role,
           active: input.active,
+          ...studentFields,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -997,6 +1084,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cedula: cleanCedula,
           role: input.role,
           active: input.active,
+          ...studentFields,
           ownerId: activeSchoolId,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1246,6 +1334,140 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deletedSet?: Set<string>
     ): T[] => mergeByKey(subName, cloudItems, prevItems, (item) => item.id, deletedSet);
 
+    const isStudentScoped =
+      isSchoolMemberView &&
+      memberRole === 'estudiante' &&
+      Boolean(memberStudentId) &&
+      Boolean(memberCourseId);
+
+    const subscribeFilteredSubcollection = <T,>(
+      subName: string,
+      field: string,
+      value: string,
+      maxDocs: number,
+      applyItems: (items: T[]) => void
+    ) => {
+      const path = `schools/${uid}/${subName}`;
+      const q = query(
+        collection(db, 'schools', uid, subName),
+        where(field, '==', value),
+        limit(maxDocs)
+      );
+      const unsub = onSnapshot(
+        q,
+        (snapshot) => {
+          const items = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data(),
+          })) as T[];
+          applyItems(items);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
+      );
+      unsubs.push(unsub);
+    };
+
+    if (isStudentScoped && memberStudentId && memberCourseId) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'schools', uid, 'courses', memberCourseId),
+          (snap) => {
+            if (!snap.exists()) return;
+            const courseDoc = { id: snap.id, ...(snap.data() as Omit<Course, 'id'>) } as Course;
+            setState((prev) => {
+              const next = { ...prev, courses: [courseDoc] };
+              saveLocalSnapshot(next);
+              return next;
+            });
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.GET, `schools/${uid}/courses/${memberCourseId}`);
+          }
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'schools', uid, 'students', memberStudentId),
+          (snap) => {
+            if (!snap.exists()) return;
+            const stuDoc = { id: snap.id, ...(snap.data() as Omit<Student, 'id'>) } as Student;
+            setState((prev) => {
+              const next = { ...prev, students: [stuDoc] };
+              saveLocalSnapshot(next);
+              return next;
+            });
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.GET, `schools/${uid}/students/${memberStudentId}`);
+          }
+        )
+      );
+
+      subscribeFilteredSubcollection<Subject>('subjects', 'courseId', memberCourseId, 80, (items) => {
+        setState((prev) => {
+          const next = { ...prev, subjects: items };
+          saveLocalSnapshot(next);
+          return next;
+        });
+      });
+
+      subscribeFilteredSubcollection<ScheduleSlot>('scheduleSlots', 'courseId', memberCourseId, 200, (items) => {
+        setState((prev) => {
+          const next = { ...prev, schedule: items };
+          saveLocalSnapshot(next);
+          return next;
+        });
+      });
+
+      subscribeFilteredSubcollection<Activity>('activities', 'courseId', memberCourseId, 300, (items) => {
+        setState((prev) => {
+          const next = { ...prev, activities: items };
+          saveLocalSnapshot(next);
+          return next;
+        });
+      });
+
+      subscribeFilteredSubcollection<GradeEntry>('grades', 'studentId', memberStudentId, 500, (items) => {
+        setState((prev) => {
+          const merged = mergeByKey(
+            'grades',
+            items,
+            prev.grades.filter((g) => g.studentId === memberStudentId),
+            (g) => `${g.studentId}_${g.activityId}`
+          );
+          const next = { ...prev, grades: merged };
+          saveLocalSnapshot(next);
+          return next;
+        });
+      });
+
+      subscribeFilteredSubcollection<AttendanceRecord>('attendance', 'studentId', memberStudentId, 300, (items) => {
+        setState((prev) => {
+          const next = { ...prev, attendance: items };
+          saveLocalSnapshot(next);
+          return next;
+        });
+      });
+
+      subscribeFilteredSubcollection<RealtimeEvent>('realtimeEvents', 'targetStudentId', memberStudentId, 35, (items) => {
+        setState((prev) => {
+          const sorted = items
+            .sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''))
+            .slice(0, 35);
+          const next = { ...prev, realtimeEvents: sorted };
+          saveLocalSnapshot(next);
+          return next;
+        });
+      });
+
+      return () => {
+        unsubs.forEach((u) => u());
+      };
+    }
+
     subscribeSubcollection<Course>('courses', 100, (items) => {
       setState((prev) => {
         const merged = mergeById('courses', items, prev.courses).sort(
@@ -1305,7 +1527,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     subscribeSubcollection<Student>('students', 500, (items) => {
       setState((prev) => {
-        const merged = mergeById('students', items, prev.students);
+        const localPassById = new Map<string, string>();
+        for (const ls of prev.students) {
+          if (ls.password) localPassById.set(ls.id, ls.password);
+        }
+        const normalizedCloud = items.map((cs) => {
+          const localPass = localPassById.get(cs.id);
+          return localPass ? { ...cs, password: localPass } : cs;
+        });
+        const merged = mergeById('students', normalizedCloud, prev.students);
         const next = { ...prev, students: merged };
         saveLocalSnapshot(next);
         return next;
@@ -1397,7 +1627,18 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, membershipReady, firebaseUser, activeSchoolId, persistLocalAndBroadcast, saveLocalSnapshot]);
+  }, [
+    authReady,
+    membershipReady,
+    firebaseUser,
+    activeSchoolId,
+    isSchoolMemberView,
+    memberRole,
+    memberStudentId,
+    memberCourseId,
+    persistLocalAndBroadcast,
+    saveLocalSnapshot,
+  ]);
 
   // One-time safe cloud backfill (outside onSnapshot) for secretary account & Andes College name migration
   const migrationRanRef = useRef<string | null>(null);
@@ -1811,10 +2052,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       for (const st of current.students) {
+        const cleanStuCedula = (st.cedula ?? '').replace(/\D/g, '').slice(0, 10);
         ops.push({
           path: ['schools', uid, 'students', st.id],
           data: {
             code: cleanStr(st.code, 40),
+            ...(cleanStuCedula.length === 10 ? { cedula: cleanStuCedula } : {}),
             fullName: cleanStr(st.fullName, 120),
             courseId: st.courseId,
             guardianName: cleanStr(st.guardianName, 120),
@@ -1860,6 +2103,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...(g.observation ? { observation: cleanStr(g.observation, 300) } : {}),
             ...(g.submittedByStudent !== undefined
               ? { submittedByStudent: g.submittedByStudent }
+              : {}),
+            ...(g.submissionEvidenceTxt
+              ? { submissionEvidenceTxt: g.submissionEvidenceTxt.slice(0, 450000) }
               : {}),
             ...(g.improvement ? { improvement: serializeImprovement(g.improvement) } : {}),
             ownerId: uid,
@@ -1966,6 +2212,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [firebaseUser, ensureSchoolRootDoc]);
 
   const refreshTeachersFromCloud = useCallback(async () => {
+    if (memberRoleRef.current === 'estudiante') {
+      return { cloudCount: 0, localCount: 0, totalCount: 0, pushedCount: 0 };
+    }
     let activeUser = firebaseUser;
     if (!isTrustedCloudUser(activeUser)) {
       activeUser = await signInWithGooglePopup();
@@ -3826,11 +4075,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           for (const stu of syncedStudents) {
+            const cleanStuCedula = (stu.cedula ?? '').replace(/\D/g, '').slice(0, 10);
             await writeCloudDoc(
               'students',
               stu.id,
               {
                 code: cleanStr(stu.code, 40),
+                ...(cleanStuCedula.length === 10 ? { cedula: cleanStuCedula } : {}),
                 fullName: cleanStr(stu.fullName, 120),
                 courseId: stu.courseId,
                 guardianName: cleanStr(stu.guardianName, 120),
@@ -3916,11 +4167,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addStudent = useCallback(
     (student: Omit<Student, 'id'>) => {
       const id = `stu-${Date.now()}`;
+      const cleanStuCedula = (student.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+      const newStu: Student = {
+        ...student,
+        id,
+        ...(cleanStuCedula.length === 10 ? { cedula: cleanStuCedula } : {}),
+      };
       commitLocal((prev) => {
-        const newStu: Student = { ...student, id };
         if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
           writeCloudDoc('students', id, {
             code: cleanStr(newStu.code, 40),
+            ...(cleanStuCedula.length === 10 ? { cedula: cleanStuCedula } : {}),
             fullName: cleanStr(newStu.fullName, 120),
             courseId: newStu.courseId,
             guardianName: cleanStr(newStu.guardianName, 120),
@@ -3937,26 +4194,34 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateStudent = useCallback(
     (student: Student) => {
+      const cleanStuCedula = (student.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+      const cleanStu: Student = {
+        ...student,
+        cedula: cleanStuCedula.length === 10 ? cleanStuCedula : undefined,
+      };
       commitLocal((prev) => {
         if (isTrustedCloudUser(firebaseUser) && canManageDirectoryRef.current) {
           writeCloudDoc(
             'students',
-            student.id,
+            cleanStu.id,
             {
-              code: cleanStr(student.code, 40),
-              fullName: cleanStr(student.fullName, 120),
-              courseId: student.courseId,
-              guardianName: cleanStr(student.guardianName, 120),
-              guardianRelation: cleanStr(student.guardianRelation, 40),
-              guardianPhone: cleanStr(student.guardianPhone, 30),
-              guardianEmail: cleanStr(student.guardianEmail, 120),
+              code: cleanStr(cleanStu.code, 40),
+              ...(cleanStuCedula.length === 10
+                ? { cedula: cleanStuCedula }
+                : { cedula: deleteField() }),
+              fullName: cleanStr(cleanStu.fullName, 120),
+              courseId: cleanStu.courseId,
+              guardianName: cleanStr(cleanStu.guardianName, 120),
+              guardianRelation: cleanStr(cleanStu.guardianRelation, 40),
+              guardianPhone: cleanStr(cleanStu.guardianPhone, 30),
+              guardianEmail: cleanStr(cleanStu.guardianEmail, 120),
             },
             true
           );
         }
         return {
           ...prev,
-          students: prev.students.map((s) => (s.id === student.id ? student : s)),
+          students: prev.students.map((s) => (s.id === cleanStu.id ? cleanStu : s)),
         };
       });
     },
@@ -4494,6 +4759,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           score,
           observation: observation ?? prevEntry?.observation,
           submittedByStudent: prevEntry?.submittedByStudent,
+          ...(prevEntry?.submissionEvidenceTxt
+            ? { submissionEvidenceTxt: prevEntry.submissionEvidenceTxt }
+            : {}),
           ...(prevEntry?.improvement ? { improvement: prevEntry.improvement } : {}),
           updatedAt: now,
         };
@@ -4514,6 +4782,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : {}),
           ...(nextEntry.submittedByStudent !== undefined
             ? { submittedByStudent: nextEntry.submittedByStudent }
+            : {}),
+          ...(nextEntry.submissionEvidenceTxt
+            ? { submissionEvidenceTxt: nextEntry.submissionEvidenceTxt.slice(0, 450000) }
             : {}),
         });
 
@@ -4573,6 +4844,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           score: improvement.finalScore,
           observation: safeObs,
           submittedByStudent: prevEntry?.submittedByStudent,
+          ...(prevEntry?.submissionEvidenceTxt
+            ? { submissionEvidenceTxt: prevEntry.submissionEvidenceTxt }
+            : {}),
           improvement,
           updatedAt: now,
         };
@@ -4592,6 +4866,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           improvement: serializeImprovement(improvement),
           ...(nextEntry.submittedByStudent !== undefined
             ? { submittedByStudent: nextEntry.submittedByStudent }
+            : {}),
+          ...(nextEntry.submissionEvidenceTxt
+            ? { submissionEvidenceTxt: nextEntry.submissionEvidenceTxt.slice(0, 450000) }
             : {}),
         });
 
@@ -4682,6 +4959,108 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     },
     [commitLocal, writeCloudDoc]
+  );
+
+  const submitStudentEvidence = useCallback(
+    (studentId: string, activityId: string, encryptedEvidenceTxt: string) => {
+      const safeTxt = encryptedEvidenceTxt.slice(0, 450000);
+      commitLocal((prev) => {
+        const now = new Date().toISOString().slice(0, 10);
+        const existingIdx = prev.grades.findIndex(
+          (g) => g.studentId === studentId && g.activityId === activityId
+        );
+        const updatedGrades = [...prev.grades];
+        const prevEntry = existingIdx >= 0 ? updatedGrades[existingIdx] : undefined;
+        const nextEntry: GradeEntry = {
+          studentId,
+          activityId,
+          score: prevEntry?.score ?? null,
+          ...(prevEntry?.observation ? { observation: prevEntry.observation } : {}),
+          submittedByStudent: true,
+          submissionEvidenceTxt: safeTxt,
+          ...(prevEntry?.improvement ? { improvement: prevEntry.improvement } : {}),
+          updatedAt: now,
+        };
+
+        if (existingIdx >= 0) {
+          updatedGrades[existingIdx] = nextEntry;
+        } else {
+          updatedGrades.push(nextEntry);
+        }
+
+        const safeDocId = normalizeSlotIdPart(`${studentId}_${activityId}`);
+        if (isTrustedCloudUser(firebaseUser) && activeSchoolIdRef.current) {
+          const uid = activeSchoolIdRef.current;
+          const ref = doc(db, 'schools', uid, 'grades', safeDocId);
+          pendingLocalWritesRef.current.set(`grades:${safeDocId}`, Date.now());
+          void (async () => {
+            try {
+              const snap = await getDoc(ref);
+              if (snap.exists()) {
+                await updateDoc(ref, {
+                  submittedByStudent: true,
+                  submissionEvidenceTxt: safeTxt,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                await setDoc(ref, {
+                  studentId,
+                  activityId,
+                  score: null,
+                  submittedByStudent: true,
+                  submissionEvidenceTxt: safeTxt,
+                  ownerId: uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              removePendingOp('grades', safeDocId);
+            } catch (err) {
+              handleFirestoreError(err, OperationType.WRITE, `schools/${uid}/grades/${safeDocId}`);
+            }
+          })();
+        } else {
+          writeCloudDoc('grades', `${studentId}_${activityId}`, {
+            studentId,
+            activityId,
+            score: nextEntry.score,
+            ...(nextEntry.observation
+              ? { observation: cleanStr(nextEntry.observation, 300) }
+              : {}),
+            submittedByStudent: true,
+            submissionEvidenceTxt: safeTxt,
+          });
+        }
+
+        const act = prev.activities.find((a) => a.id === activityId);
+        const student = prev.students.find((s) => s.id === studentId);
+        let events = prev.realtimeEvents;
+        if (act && student) {
+          const pushed = pushEvent(prev, {
+            targetStudentId: studentId,
+            courseId: act.courseId,
+            category: 'tarea',
+            title: `Evidencia entregada por estudiante`,
+            detail: `${student.fullName} envió evidencia cifrada en "${act.title}".`,
+          });
+          events = pushed.events;
+          writeCloudDoc('realtimeEvents', pushed.newEvent.id, {
+            targetStudentId: pushed.newEvent.targetStudentId,
+            courseId: pushed.newEvent.courseId,
+            category: pushed.newEvent.category,
+            title: cleanStr(pushed.newEvent.title, 160),
+            detail: cleanStr(pushed.newEvent.detail, 300),
+          });
+        }
+
+        return {
+          ...prev,
+          grades: updatedGrades,
+          realtimeEvents: events,
+        };
+      });
+    },
+    [commitLocal, writeCloudDoc, firebaseUser, removePendingOp]
   );
 
   const markAttendance = useCallback(
@@ -5306,6 +5685,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           score: placedScore,
           observation: obsForGradebook,
           submittedByStudent: prevEntry?.submittedByStudent,
+          ...(prevEntry?.submissionEvidenceTxt
+            ? { submissionEvidenceTxt: prevEntry.submissionEvidenceTxt }
+            : {}),
           updatedAt: nowDate,
         };
         if (existingGradeIdx >= 0) {
@@ -5321,6 +5703,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           observation: obsForGradebook,
           ...(nextGradeEntry.submittedByStudent !== undefined
             ? { submittedByStudent: nextGradeEntry.submittedByStudent }
+            : {}),
+          ...(nextGradeEntry.submissionEvidenceTxt
+            ? { submissionEvidenceTxt: nextGradeEntry.submissionEvidenceTxt.slice(0, 450000) }
             : {}),
         });
 
@@ -5792,12 +6177,244 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     provisionTeacherAccess,
   ]);
 
+  const provisionStudentAccess = useCallback(
+    async (
+      studentsList?: Student[],
+      options?: { force?: boolean }
+    ): Promise<{
+      provisioned: number;
+      alreadyActive: number;
+      failed: number;
+      operationNotAllowed: boolean;
+    }> => {
+      const canProvisionAsManager =
+        isTrustedCloudUser(firebaseUser) &&
+        Boolean(activeSchoolId) &&
+        (!isMemberViewRef.current || canManageDirectoryRef.current);
+      if (!canProvisionAsManager || !activeSchoolId) {
+        return { provisioned: 0, alreadyActive: 0, failed: 0, operationNotAllowed: false };
+      }
+
+      const force = Boolean(options?.force);
+      if (force) {
+        emailPasswordDisabledRef.current = false;
+        setEmailPasswordDisabled(false);
+      } else if (emailPasswordDisabledRef.current) {
+        return { provisioned: 0, alreadyActive: 0, failed: 0, operationNotAllowed: true };
+      }
+
+      const teacherCedulas = new Set(
+        stateRef.current.teachers
+          .map((t) => (t.cedula ?? '').replace(/\D/g, '').slice(0, 10))
+          .filter((c) => c.length === 10)
+      );
+      const sourceStudents = (studentsList ?? stateRef.current.students).filter((s) => {
+        const cleanC = (s.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+        return cleanC.length === 10;
+      });
+      if (sourceStudents.length === 0) {
+        return { provisioned: 0, alreadyActive: 0, failed: 0, operationNotAllowed: false };
+      }
+
+      const existingByEmail = new Map<string, SchoolMemberRecord>(
+        schoolMembersRef.current.map((m) => [m.email.toLowerCase(), m])
+      );
+
+      let provisioned = 0;
+      let alreadyActive = 0;
+      let failed = 0;
+      let operationNotAllowed = false;
+      let lastErrMsg: string | null = null;
+
+      setStudentAccessProvisioning(true);
+      setStudentProvisionError(null);
+      try {
+        if (!isMemberViewRef.current) {
+          await ensureSchoolRootDoc(activeSchoolId, stateRef.current);
+        }
+
+        for (let idx = 0; idx < sourceStudents.length; idx += 1) {
+          const stu = sourceStudents[idx];
+          const cleanCedula = (stu.cedula ?? '').replace(/\D/g, '').slice(0, 10);
+          if (cleanCedula.length !== 10) continue;
+
+          if (teacherCedulas.has(cleanCedula)) {
+            failed += 1;
+            lastErrMsg = `La cédula ${cleanCedula} ya pertenece a un docente/autoridad.`;
+            continue;
+          }
+
+          const synthEmail = buildCedulaAuthEmail(cleanCedula).toLowerCase();
+          const targetPass = (stu.password || cleanCedula).trim();
+          const attemptKey = `${activeSchoolId}:${cleanCedula}:${targetPass}:${stu.id}:${stu.courseId}`;
+          const existingMember = existingByEmail.get(synthEmail);
+
+          if (
+            !force &&
+            existingMember?.active &&
+            existingMember.role === 'estudiante' &&
+            existingMember.studentId === stu.id &&
+            existingMember.courseId === stu.courseId &&
+            attemptedStudentProvisionKeysRef.current.has(attemptKey)
+          ) {
+            alreadyActive += 1;
+            continue;
+          }
+          if (!force && attemptedStudentProvisionKeysRef.current.has(attemptKey)) {
+            continue;
+          }
+
+          if (sourceStudents.length > 1 && idx > 0) {
+            await new Promise((resolve) => window.setTimeout(resolve, 120));
+          }
+
+          try {
+            const { uid: memberUid, email: normalizedEmail } = await provisionCedulaAuthAccount(
+              cleanCedula,
+              targetPass
+            );
+            const memberRef: DocumentReference<DocumentData> = doc(
+              db,
+              'schools',
+              activeSchoolId,
+              'members',
+              memberUid
+            );
+            const lookupRef: DocumentReference<DocumentData> = doc(
+              db,
+              'userMemberships',
+              memberUid
+            );
+            const [memberSnap, lookupSnap]: [
+              DocumentSnapshot<DocumentData>,
+              DocumentSnapshot<DocumentData>,
+            ] = await Promise.all([getDoc(memberRef), getDoc(lookupRef)]);
+
+            const memberData = memberSnap.exists() ? memberSnap.data() : null;
+            const lookupData = lookupSnap.exists() ? lookupSnap.data() : null;
+
+            const needsMemberWrite =
+              !memberData ||
+              memberData.active !== true ||
+              memberData.role !== 'estudiante' ||
+              memberData.cedula !== cleanCedula ||
+              memberData.studentId !== stu.id ||
+              memberData.courseId !== stu.courseId;
+            const needsLookupWrite =
+              !lookupData ||
+              lookupData.active !== true ||
+              lookupData.role !== 'estudiante' ||
+              lookupData.cedula !== cleanCedula ||
+              lookupData.studentId !== stu.id ||
+              lookupData.courseId !== stu.courseId ||
+              lookupData.schoolId !== activeSchoolId;
+
+            if (needsMemberWrite || needsLookupWrite) {
+              const lookupSchoolMismatch =
+                lookupSnap.exists() && lookupData?.schoolId !== activeSchoolId;
+              if (lookupSchoolMismatch) {
+                await deleteDoc(lookupRef);
+              }
+
+              const batch = writeBatch(db);
+              if (memberSnap.exists()) {
+                batch.update(memberRef, {
+                  email: normalizedEmail,
+                  cedula: cleanCedula,
+                  role: 'estudiante',
+                  studentId: stu.id,
+                  courseId: stu.courseId,
+                  active: true,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                batch.set(memberRef, {
+                  uid: memberUid,
+                  email: normalizedEmail,
+                  cedula: cleanCedula,
+                  role: 'estudiante',
+                  studentId: stu.id,
+                  courseId: stu.courseId,
+                  active: true,
+                  ownerId: activeSchoolId,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+
+              if (lookupSnap.exists() && !lookupSchoolMismatch) {
+                batch.update(lookupRef, {
+                  cedula: cleanCedula,
+                  role: 'estudiante',
+                  studentId: stu.id,
+                  courseId: stu.courseId,
+                  active: true,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                batch.set(lookupRef, {
+                  schoolId: activeSchoolId,
+                  cedula: cleanCedula,
+                  role: 'estudiante',
+                  studentId: stu.id,
+                  courseId: stu.courseId,
+                  active: true,
+                  ownerId: activeSchoolId,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              await batch.commit();
+              attemptedStudentProvisionKeysRef.current.add(attemptKey);
+              provisioned += 1;
+            } else {
+              attemptedStudentProvisionKeysRef.current.add(attemptKey);
+              alreadyActive += 1;
+            }
+          } catch (err) {
+            const code = (err as { code?: string })?.code ?? '';
+            if (code === 'auth/operation-not-allowed') {
+              operationNotAllowed = true;
+              emailPasswordDisabledRef.current = true;
+              setEmailPasswordDisabled(true);
+              attemptedStudentProvisionKeysRef.current.delete(attemptKey);
+              break;
+            }
+            attemptedStudentProvisionKeysRef.current.delete(attemptKey);
+            failed += 1;
+            lastErrMsg =
+              code === 'auth/too-many-requests'
+                ? 'Firebase limitó temporalmente las solicitudes. Espera unos segundos y reintenta.'
+                : err instanceof Error
+                  ? `Error activando alumno C.I. ${cleanCedula}: ${err.message}`
+                  : `No se pudo activar la cédula estudiantil ${cleanCedula}.`;
+          }
+        }
+      } catch (outerErr) {
+        failed += 1;
+        lastErrMsg =
+          outerErr instanceof Error
+            ? outerErr.message
+            : 'No se pudo inicializar el acceso estudiantil en la nube.';
+      } finally {
+        setStudentProvisionFailedCount(failed);
+        setStudentProvisionError(lastErrMsg);
+        setStudentAccessProvisioning(false);
+      }
+
+      return { provisioned, alreadyActive, failed, operationNotAllowed };
+    },
+    [firebaseUser, activeSchoolId, ensureSchoolRootDoc]
+  );
+
   const signInWithCedulaCloud = useCallback(
     async (
       rawCedula: string,
       rawPassword: string
     ): Promise<{
       teacher: TeacherProfile | null;
+      student?: Student | null;
+      role?: UserRole;
       mode: 'cloud' | 'local';
       error?: string;
     }> => {
@@ -5825,12 +6442,28 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return storedCedula === cleanCedula && storedPass === cleanPass;
         }) ?? null;
 
+      const findLocalStudentMatch = (): Student | null =>
+        stateRef.current.students.find((s) => {
+          const storedCedula = (s.cedula ?? '').trim();
+          const storedPass = (s.password || s.cedula || '').trim();
+          return storedCedula === cleanCedula && storedPass === cleanPass;
+        }) ?? null;
+
       // Keep verified Admin/Owner cloud session intact if already active in this browser
       const currentAuthUser = auth.currentUser;
       if (currentAuthUser?.emailVerified && !isCedulaAuthUser(currentAuthUser)) {
         const localMatch = findLocalMatch();
         if (localMatch) {
           return { teacher: localMatch, mode: 'cloud' };
+        }
+        const localStuMatch = findLocalStudentMatch();
+        if (localStuMatch) {
+          return {
+            teacher: null,
+            student: localStuMatch,
+            role: 'estudiante',
+            mode: 'cloud',
+          };
         }
         return {
           teacher: null,
@@ -5850,6 +6483,18 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
           return { teacher: localFallback, mode: 'local' };
         }
+        const localStuFallback = findLocalStudentMatch();
+        if (localStuFallback) {
+          setLocalSaveWarning(
+            'Sin conexión a internet: mostrando los datos guardados en este dispositivo.'
+          );
+          return {
+            teacher: null,
+            student: localStuFallback,
+            role: 'estudiante',
+            mode: 'local',
+          };
+        }
         return {
           teacher: null,
           mode: 'local',
@@ -5866,20 +6511,22 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             teacher: null,
             mode: 'local',
             error:
-              'Tu acceso en la nube aún no está vinculado a la institución. Pide a Coordinación abrir Carga Horaria conectado a la nube y pulsar "Accesos Cédula".',
+              'Tu acceso en la nube aún no está vinculado a la institución. Pide a Coordinación o Secretaría activar tu cédula en la nube.',
           };
         }
         const memData = memSnap.data() as {
           schoolId?: string;
           active?: boolean;
           role?: UserRole;
+          studentId?: string;
+          courseId?: string;
         };
         if (memData.active !== true || !memData.schoolId) {
           await signOutFirebase().catch(() => {});
           return {
             teacher: null,
             mode: 'local',
-            error: 'Tu acceso institucional ha sido suspendido. Consulta con Coordinación Académica.',
+            error: 'Tu acceso institucional ha sido suspendido. Consulta con Autoridades o Secretaría.',
           };
         }
 
@@ -5892,7 +6539,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             teacher: null,
             mode: 'local',
-            error: `Tu usuario aún no figura activo dentro de la lista "Personal Activo" de la institución (${targetSchoolId.slice(0, 6)}…). Pide a Coordinación pulsar "Accesos Cédula" en Carga Horaria.`,
+            error: `Tu usuario aún no figura activo en la institución (${targetSchoolId.slice(0, 6)}…). Pide a Autoridades activar tu acceso por cédula.`,
           };
         }
 
@@ -5903,6 +6550,223 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
             throw err;
           });
+
+        // Student-scoped login flow: strictly reads ONLY own course, student doc, and course/student records
+        if (memData.role === 'estudiante') {
+          const selfMemberData = memberSelfSnap.data() as {
+            studentId?: string;
+            courseId?: string;
+          };
+          const stuId = (selfMemberData.studentId || memData.studentId || '').trim();
+          const crsId = (selfMemberData.courseId || memData.courseId || '').trim();
+          if (!stuId || !crsId) {
+            await signOutFirebase().catch(() => {});
+            return {
+              teacher: null,
+              mode: 'local',
+              error:
+                'Tu perfil estudiantil no tiene un curso asignado. Pide a Secretaría editar tu ficha y volver a activar el acceso.',
+            };
+          }
+
+          const [
+            rootSnap,
+            courseSnap,
+            studentSnap,
+            subjectsSnap,
+            slotsSnap,
+            activitiesSnap,
+            gradesSnap,
+            attendanceSnap,
+            eventsSnap,
+            cronogramaSnap,
+            avisosSnap,
+          ] = await Promise.all([
+            tagRead(`schools/${targetSchoolId}`, getDoc(doc(db, 'schools', targetSchoolId))),
+            tagRead(
+              `schools/${targetSchoolId}/courses/${crsId}`,
+              getDoc(doc(db, 'schools', targetSchoolId, 'courses', crsId))
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/students/${stuId}`,
+              getDoc(doc(db, 'schools', targetSchoolId, 'students', stuId))
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/subjects`,
+              getDocs(
+                query(
+                  collection(db, 'schools', targetSchoolId, 'subjects'),
+                  where('courseId', '==', crsId),
+                  limit(80)
+                )
+              )
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/scheduleSlots`,
+              getDocs(
+                query(
+                  collection(db, 'schools', targetSchoolId, 'scheduleSlots'),
+                  where('courseId', '==', crsId),
+                  limit(200)
+                )
+              )
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/activities`,
+              getDocs(
+                query(
+                  collection(db, 'schools', targetSchoolId, 'activities'),
+                  where('courseId', '==', crsId),
+                  limit(300)
+                )
+              )
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/grades`,
+              getDocs(
+                query(
+                  collection(db, 'schools', targetSchoolId, 'grades'),
+                  where('studentId', '==', stuId),
+                  limit(500)
+                )
+              )
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/attendance`,
+              getDocs(
+                query(
+                  collection(db, 'schools', targetSchoolId, 'attendance'),
+                  where('studentId', '==', stuId),
+                  limit(300)
+                )
+              )
+            ),
+            tagRead(
+              `schools/${targetSchoolId}/realtimeEvents`,
+              getDocs(
+                query(
+                  collection(db, 'schools', targetSchoolId, 'realtimeEvents'),
+                  where('targetStudentId', '==', stuId),
+                  limit(35)
+                )
+              )
+            ),
+            getDoc(doc(db, 'schools', targetSchoolId, 'institutionalData', 'cronograma')).catch(
+              () => null
+            ),
+            getDoc(doc(db, 'schools', targetSchoolId, 'institutionalData', 'avisos')).catch(
+              () => null
+            ),
+          ]);
+
+          if (cronogramaSnap?.exists()) {
+            const payload = (cronogramaSnap.data() as { payload?: string }).payload;
+            if (typeof payload === 'string' && payload.length >= 2) {
+              try {
+                window.localStorage.setItem('khipuescolar_cronograma_v1', payload);
+              } catch {
+                // ignore
+              }
+            }
+          }
+          if (avisosSnap?.exists()) {
+            const payload = (avisosSnap.data() as { payload?: string }).payload;
+            if (typeof payload === 'string' && payload.length >= 2) {
+              try {
+                window.localStorage.setItem('khipuescolar_avisos_secretaria_v1', payload);
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          const cloudStudent: Student = studentSnap.exists()
+            ? ({ id: studentSnap.id, ...(studentSnap.data() as Omit<Student, 'id'>) } as Student)
+            : {
+                id: stuId,
+                code: `EST-${cleanCedula.slice(-4)}`,
+                cedula: cleanCedula,
+                fullName: `Estudiante ${cleanCedula}`,
+                courseId: crsId,
+                guardianName: 'Representante Legal',
+                guardianRelation: 'Representante',
+                guardianPhone: '099 000 0000',
+                guardianEmail: 'familia@correo.ec',
+              };
+
+          const cloudCourse: Course[] = courseSnap.exists()
+            ? [{ id: courseSnap.id, ...(courseSnap.data() as Omit<Course, 'id'>) } as Course]
+            : [];
+          const cloudSubjects = subjectsSnap.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as Omit<Subject, 'id'>) }) as Subject
+          );
+          const cloudSlots = slotsSnap.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as Omit<ScheduleSlot, 'id'>) }) as ScheduleSlot
+          );
+          const cloudActivities = activitiesSnap.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as Omit<Activity, 'id'>) }) as Activity
+          );
+          const cloudGrades = gradesSnap.docs.map((d) => d.data() as GradeEntry);
+          const cloudAttendance = attendanceSnap.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as Omit<AttendanceRecord, 'id'>) }) as AttendanceRecord
+          );
+          const cloudEvents = eventsSnap.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as Omit<RealtimeEvent, 'id'>) }) as RealtimeEvent
+          );
+
+          commitLocal((prev) => {
+            const rootData = rootSnap.exists() ? (rootSnap.data() as Record<string, unknown>) : null;
+            const rawEvalModel =
+              (rootData?.evaluationModel as EvaluationModel | undefined) ?? prev.evaluationModel;
+            const rawInstName =
+              (rootData?.institutionName as string | undefined) ?? prev.institutionName;
+            const normalizedInstName =
+              !rawInstName || rawInstName === LEGACY_SCHOOL_NAME ? DEFAULT_SCHOOL_NAME : rawInstName;
+            return {
+              ...prev,
+              institutionName: normalizedInstName,
+              academicYear: (rootData?.academicYear as string | undefined) ?? prev.academicYear,
+              activePeriodId: (rootData?.activePeriodId as string | undefined) ?? prev.activePeriodId,
+              evaluationModel: {
+                ...rawEvalModel,
+                mieeReinforcementMode: rawEvalModel?.mieeReinforcementMode ?? 'insumo_adicional',
+              },
+              mieeConfig:
+                (rootData?.mieeConfig as MieeConfig | undefined) ??
+                prev.mieeConfig ??
+                DEFAULT_ANDES_MIEE_CONFIG,
+              periods: Array.isArray(rootData?.periods)
+                ? (rootData.periods as SchoolState['periods'])
+                : prev.periods,
+              teachers: [],
+              courses: cloudCourse.length > 0 ? cloudCourse : prev.courses.filter((c) => c.id === crsId),
+              subjects: cloudSubjects,
+              students: [cloudStudent],
+              schedule: cloudSlots,
+              activities: cloudActivities,
+              grades: cloudGrades,
+              attendance: cloudAttendance,
+              realtimeEvents: cloudEvents,
+              earlyAlerts: [],
+            };
+          });
+
+          setLocalSaveWarning(null);
+          setActiveSchoolId(targetSchoolId);
+          setIsSchoolMemberView(true);
+          setMemberRole('estudiante');
+          setMemberStudentId(stuId);
+          setMemberCourseId(crsId);
+          setMembershipReady(true);
+          setCloudHasData(true);
+
+          return {
+            teacher: null,
+            student: cloudStudent,
+            role: 'estudiante',
+            mode: 'cloud',
+          };
+        }
 
         const [
           rootSnap,
@@ -6123,6 +6987,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setActiveSchoolId(targetSchoolId);
         setIsSchoolMemberView(true);
         setMemberRole(memData.role ?? 'docente');
+        setMemberStudentId(null);
+        setMemberCourseId(null);
         setMembershipReady(true);
         setCloudHasData(true);
 
@@ -6162,6 +7028,18 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             );
             return { teacher: localFallback, mode: 'local' };
           }
+          const localStuFallback = findLocalStudentMatch();
+          if (localStuFallback) {
+            setLocalSaveWarning(
+              'Sin conexión a internet: mostrando datos guardados localmente en este dispositivo.'
+            );
+            return {
+              teacher: null,
+              student: localStuFallback,
+              role: 'estudiante',
+              mode: 'local',
+            };
+          }
           return {
             teacher: null,
             mode: 'local',
@@ -6184,7 +7062,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             teacher: null,
             mode: 'local',
             error:
-              'Tu acceso en la nube con cédula aún no está activo o la contraseña no coincide. Pide a Coordinación abrir Carga Horaria conectado a la nube para activar "Accesos Cédula".',
+              'Tu acceso en la nube con cédula aún no está activo o la contraseña no coincide. Pide a Coordinación o Autoridades activar tu acceso por cédula.',
           };
         }
         const failedPath = (err as { failedPath?: string })?.failedPath;
@@ -6195,8 +7073,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           error:
             code === 'permission-denied'
               ? failedPath
-                ? `Firebase rechazó la lectura en "${failedPath}" (permission-denied). Pide a Coordinación pulsar "Accesos Cédula" y verificar "Personal Activo".`
-                : 'Firebase rechazó la lectura de tus datos escolares (permission-denied). Pide a Coordinación verificar tu estado en "Personal Activo".'
+                ? `Firebase rechazó la lectura en "${failedPath}" (permission-denied). Pide a Autoridades verificar tu acceso activo.`
+                : 'Firebase rechazó la lectura de tus datos escolares (permission-denied). Pide a Coordinación verificar tu estado activo.'
               : `No se pudo descargar tu jornada desde Firebase (${code || 'error de sincronización'}). Intenta nuevamente.`,
         };
       }
@@ -6218,6 +7096,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         firebaseUser,
         activeSchoolId,
         isSchoolMemberView,
+        memberStudentId,
+        memberCourseId,
         canManageDirectory,
         membershipReady,
         schoolMembers,
@@ -6228,12 +7108,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         cedulaAccessProvisioning,
         cedulaProvisionError,
         cedulaProvisionFailedCount,
+        studentAccessProvisioning,
+        studentProvisionError,
+        studentProvisionFailedCount,
         pendingSyncCount,
         localSaveWarning,
         signInGoogle: signInWithGooglePopup,
         signOutGoogle: signOutFirebase,
         signInWithCedulaCloud,
         provisionTeacherAccess,
+        provisionStudentAccess,
         authorizeSchoolMember,
         syncInitialDataToFirestore,
         refreshTeachersFromCloud,
@@ -6262,6 +7146,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         upsertGrade,
         upsertGradeImprovement,
         toggleStudentSubmission,
+        submitStudentEvidence,
         markAttendance,
         markCourseAllPresent,
         submitParentJustification,

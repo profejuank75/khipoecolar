@@ -20,7 +20,7 @@ export type LawPresetId =
 
 export type MieeReinforcementMode = 'insumo_adicional' | 'promedio_insumo_tope_7';
 
-export type UserRole =
+export type StaffRole =
   | 'docente'
   | 'tutor'
   | 'rector'
@@ -29,7 +29,9 @@ export type UserRole =
   | 'coordinador'
   | 'secretaria';
 
-export const ALL_USER_ROLES: UserRole[] = [
+export type UserRole = StaffRole | 'estudiante';
+
+export const ALL_USER_ROLES: StaffRole[] = [
   'docente',
   'tutor',
   'rector',
@@ -47,6 +49,7 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
   dece: 'DECE',
   coordinador: 'Coordinador Académico',
   secretaria: 'Secretaría',
+  estudiante: 'Estudiante',
 };
 
 export function isManagementRole(role: UserRole): boolean {
@@ -243,6 +246,8 @@ export interface ScheduleSlot {
 export interface Student {
   id: string;
   code: string;
+  cedula?: string;
+  password?: string;
   fullName: string;
   courseId: string;
   guardianName: string;
@@ -272,6 +277,7 @@ export interface GradeEntry {
   score: number | null;
   observation?: string;
   submittedByStudent?: boolean;
+  submissionEvidenceTxt?: string;
   improvement?: GradeImprovementRecord;
   updatedAt: string;
 }

@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Plus, Trash2, CheckSquare } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckSquare,
+  Download,
+  Eye,
+  EyeOff,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import {
   ACTIVITY_TYPE_LABELS,
@@ -8,15 +19,27 @@ import {
 } from '../utils/evaluation';
 import {
   ActivityType,
+  Student,
   TeacherProfile,
   UserRole,
   canViewAllAcademicRecords,
 } from '../types/education';
 import { ActivityModal } from './ActivityModal';
+import { TeacherSubmissionModal } from './TeacherSubmissionModal';
+import {
+  SubmissionExportMeta,
+  SubmissionExportRow,
+  decryptSubmissionEvidenceTxt,
+  downloadSubmissionExcel,
+  downloadSubmissionPdf,
+  downloadSubmissionWordDoc,
+} from '../utils/submissionCrypto';
 
 interface ActivitiesManagerProps {
   initialCourseId?: string;
   initialSubjectId?: string;
+  lockedCourseId?: string;
+  onBackToMyCourses?: () => void;
   currentTeacher?: TeacherProfile | null;
   activeRole?: UserRole;
 }
@@ -24,6 +47,8 @@ interface ActivitiesManagerProps {
 export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
   initialCourseId,
   initialSubjectId,
+  lockedCourseId,
+  onBackToMyCourses,
   currentTeacher,
   activeRole = 'docente',
 }) => {
@@ -40,18 +65,26 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
     ? state.subjects
     : state.subjects.filter((s) => s.teacherId === currentTeacher.id);
   const visibleSubjectIds = new Set(visibleSubjects.map((s) => s.id));
-  const visibleCourses = viewAll
+  const allVisibleCourses = viewAll
     ? state.courses
     : state.courses.filter((c) => visibleSubjects.some((s) => s.courseId === c.id));
+  const lockedCourse = lockedCourseId
+    ? allVisibleCourses.find((c) => c.id === lockedCourseId)
+    : undefined;
+  const visibleCourses = lockedCourse ? [lockedCourse] : allVisibleCourses;
+  const isCourseLocked = Boolean(lockedCourse);
 
   const [courseId, setCourseId] = useState<string>(
-    initialCourseId && visibleCourses.some((c) => c.id === initialCourseId)
-      ? initialCourseId
-      : visibleCourses[0]?.id || ''
+    lockedCourse?.id ??
+      (initialCourseId && visibleCourses.some((c) => c.id === initialCourseId)
+        ? initialCourseId
+        : visibleCourses[0]?.id || '')
   );
-  const effectiveCourseId = visibleCourses.some((c) => c.id === courseId)
-    ? courseId
-    : (visibleCourses[0]?.id ?? '');
+  const effectiveCourseId = lockedCourse
+    ? lockedCourse.id
+    : visibleCourses.some((c) => c.id === courseId)
+      ? courseId
+      : (visibleCourses[0]?.id ?? '');
 
   const courseSubjects = visibleSubjects.filter((s) => s.courseId === effectiveCourseId);
   const [subjectId, setSubjectId] = useState<string>(
@@ -65,6 +98,60 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
   const [typeFilter, setTypeFilter] = useState<ActivityType | 'all'>('all');
   const [gradingActivityId, setGradingActivityId] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [inspectStudent, setInspectStudent] = useState<Student | null>(null);
+  const [exportingGroup, setExportingGroup] = useState<null | 'xlsx' | 'pdf' | 'doc'>(null);
+
+  const buildGroupExportPayload = async (
+    act: NonNullable<typeof activeGradingActivity>
+  ): Promise<{ rows: SubmissionExportRow[]; meta: SubmissionExportMeta; baseName: string }> => {
+    const crs = state.courses.find((c) => c.id === act.courseId);
+    const subj = state.subjects.find((s) => s.id === act.subjectId);
+    const meta: SubmissionExportMeta = {
+      institutionName: state.institutionName,
+      courseName: crs?.name ?? 'Curso',
+      subjectName: subj?.name ?? 'Asignatura',
+      activityTitle: act.title,
+      dueDate: act.dueDate,
+      maxScore: act.maxScore,
+    };
+    const rows = await Promise.all(
+      courseStudents.map(async (st) => {
+        const entry = state.grades.find(
+          (g) => g.studentId === st.id && g.activityId === act.id
+        );
+        const payload = entry?.submissionEvidenceTxt
+          ? await decryptSubmissionEvidenceTxt(entry.submissionEvidenceTxt)
+          : null;
+        return {
+          studentCode: st.code,
+          studentName: st.fullName,
+          submitted: Boolean(entry?.submittedByStudent),
+          score: entry?.score ?? null,
+          maxScore: act.maxScore,
+          payload,
+        };
+      })
+    );
+    const baseName = `Entregas_${(crs?.shortName ?? 'Curso').replace(/\s+/g, '_')}_${act.title.replace(/\s+/g, '_').slice(0, 24)}`;
+    return { rows, meta, baseName };
+  };
+
+  const handleGroupExport = async (format: 'xlsx' | 'pdf' | 'doc') => {
+    if (!activeGradingActivity) return;
+    setExportingGroup(format);
+    try {
+      const { rows, meta, baseName } = await buildGroupExportPayload(activeGradingActivity);
+      if (format === 'xlsx') {
+        downloadSubmissionExcel(rows, meta, baseName);
+      } else if (format === 'doc') {
+        downloadSubmissionWordDoc(rows, meta, baseName);
+      } else {
+        await downloadSubmissionPdf(rows, meta, baseName);
+      }
+    } finally {
+      setExportingGroup(null);
+    }
+  };
 
   const handleCourseChange = (newCourseId: string) => {
     setCourseId(newCourseId);
@@ -98,7 +185,11 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
             ).length;
             return { period: p, courseCount, totalVisibleCount };
           })
-          .find((item) => item.courseCount > 0 || item.totalVisibleCount > 0)
+          .find((item) =>
+            isCourseLocked
+              ? item.courseCount > 0
+              : item.courseCount > 0 || item.totalVisibleCount > 0
+          )
       : undefined;
 
   const activeGradingActivity = state.activities.find(
@@ -136,6 +227,7 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
         subjects={visibleSubjects}
         initialCourseId={effectiveCourseId}
         initialSubjectId={activeSubject?.id ?? ''}
+        lockedCourseId={isCourseLocked ? effectiveCourseId : undefined}
         isOpen={showCreateForm}
         onClose={() => setShowCreateForm(false)}
       />
@@ -155,22 +247,40 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
           {/* Course & Type Filter Toolbar */}
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {visibleCourses.map((course) => (
-                  <button
-                    key={course.id}
-                    type="button"
-                    onClick={() => handleCourseChange(course.id)}
-                    className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap ${
-                      course.id === effectiveCourseId
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {course.name}
-                  </button>
-                ))}
-              </div>
+              {isCourseLocked ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-900 text-white border border-slate-900 whitespace-nowrap">
+                    {lockedCourse?.name}
+                  </span>
+                  {onBackToMyCourses && (
+                    <button
+                      type="button"
+                      onClick={onBackToMyCourses}
+                      className="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Volver a Mis Cursos</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {visibleCourses.map((course) => (
+                    <button
+                      key={course.id}
+                      type="button"
+                      onClick={() => handleCourseChange(course.id)}
+                      className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap ${
+                        course.id === effectiveCourseId
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {course.name}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {courseSubjects.length > 0 && (
                 <div className="flex items-center gap-2">
@@ -363,22 +473,58 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
             {/* Inline Quick Grading Panel */}
             {activeGradingActivity && (
               <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                  <div>
-                    <div className="text-xs text-slate-500">
-                      Calificación Rápida · Sobre {activeGradingActivity.maxScore.toFixed(2)} pts
+                <div className="space-y-3 border-b border-slate-100 pb-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs text-slate-500">
+                        Calificación Rápida · Sobre {activeGradingActivity.maxScore.toFixed(2)} pts
+                      </div>
+                      <h3 className="text-sm font-semibold text-slate-900 mt-0.5">
+                        {activeGradingActivity.title}
+                      </h3>
                     </div>
-                    <h3 className="text-sm font-semibold text-slate-900 mt-0.5">
-                      {activeGradingActivity.title}
-                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setGradingActivityId(null)}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-900 whitespace-nowrap"
+                    >
+                      Cerrar
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setGradingActivityId(null)}
-                    className="text-xs font-medium text-slate-500 hover:text-slate-900 whitespace-nowrap"
-                  >
-                    Cerrar
-                  </button>
+
+                  {/* Group export buttons */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] font-medium text-slate-500 mr-1">
+                      Reporte grupal:
+                    </span>
+                    <button
+                      type="button"
+                      disabled={exportingGroup !== null}
+                      onClick={() => void handleGroupExport('xlsx')}
+                      className="px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 disabled:opacity-60"
+                    >
+                      <FileSpreadsheet className="w-3 h-3" />
+                      <span>{exportingGroup === 'xlsx' ? '...' : 'Excel (.xlsx)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingGroup !== null}
+                      onClick={() => void handleGroupExport('pdf')}
+                      className="px-2.5 py-1 text-[11px] font-medium text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg inline-flex items-center gap-1 disabled:opacity-60"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>{exportingGroup === 'pdf' ? '...' : 'PDF (.pdf)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingGroup !== null}
+                      onClick={() => void handleGroupExport('doc')}
+                      className="px-2.5 py-1 text-[11px] font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center gap-1 disabled:opacity-60"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>{exportingGroup === 'doc' ? '...' : 'Word (.doc)'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="divide-y divide-slate-100">
@@ -393,14 +539,30 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
                         key={student.id}
                         className="py-2.5 flex items-center justify-between gap-3"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 space-y-1">
                           <div className="text-sm font-medium text-slate-900 truncate">
                             {student.fullName}
                           </div>
-                          <div className="text-xs text-slate-500">
-                            {entry?.submittedByStudent
-                              ? 'Entregada por el alumno en App'
-                              : 'Pendiente de marca de entrega'}
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <span>
+                              {entry?.submittedByStudent
+                                ? 'Entregada por el alumno en App'
+                                : 'Pendiente de marca de entrega'}
+                            </span>
+                            {(entry?.submissionEvidenceTxt || entry?.submittedByStudent) && (
+                              <button
+                                type="button"
+                                onClick={() => setInspectStudent(student)}
+                                className="px-2 py-0.5 text-[11px] font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md inline-flex items-center gap-1"
+                              >
+                                <FileCheck2 className="w-3 h-3" />
+                                <span>
+                                  {entry?.submissionEvidenceTxt
+                                    ? 'Ver evidencia'
+                                    : 'Ver entrega'}
+                                </span>
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -433,6 +595,27 @@ export const ActivitiesManager: React.FC<ActivitiesManagerProps> = ({
           </div>
         </>
       )}
+
+      <TeacherSubmissionModal
+        isOpen={Boolean(inspectStudent && activeGradingActivity)}
+        activity={activeGradingActivity ?? null}
+        student={inspectStudent}
+        gradeEntry={
+          inspectStudent && activeGradingActivity
+            ? state.grades.find(
+                (g) =>
+                  g.studentId === inspectStudent.id &&
+                  g.activityId === activeGradingActivity.id
+              )
+            : undefined
+        }
+        institutionName={state.institutionName}
+        courseName={
+          visibleCourses.find((c) => c.id === effectiveCourseId)?.name ?? 'Curso'
+        }
+        subjectName={activeSubject?.name ?? 'Asignatura'}
+        onClose={() => setInspectStudent(null)}
+      />
     </div>
   );
 };

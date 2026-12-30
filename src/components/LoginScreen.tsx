@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_USER_ROLES,
+  Student,
   TeacherProfile,
   USER_ROLE_LABELS,
   UserRole,
@@ -43,6 +44,7 @@ interface LoginScreenProps {
   academicYear: string;
   teachers: TeacherProfile[];
   onLoginSuccess: (teacher: TeacherProfile, initialRole: UserRole) => void;
+  onStudentLoginSuccess: (student: Student) => void;
   onOpenFamilyMobile: () => void;
 }
 
@@ -51,6 +53,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   academicYear,
   teachers,
   onLoginSuccess,
+  onStudentLoginSuccess,
   onOpenFamilyMobile,
 }) => {
   const { signInWithCedulaCloud } = useSchool();
@@ -156,6 +159,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setSubmitting(true);
     try {
       const result = await signInWithCedulaCloud(cleanCedula, cleanPass);
+      if (result.student) {
+        onStudentLoginSuccess(result.student);
+        return;
+      }
       if (!result.teacher) {
         setError(
           result.error ??
@@ -164,7 +171,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         return;
       }
 
-      const roleToUse: UserRole = result.teacher.roles.includes(selectedRole)
+      const roleToUse: UserRole = result.teacher.roles.includes(selectedRole as never)
         ? selectedRole
         : result.teacher.roles[0];
 
@@ -425,7 +432,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   onChange={(e) => setSelectedRole(e.target.value as UserRole)}
                   className="w-full pl-10 pr-4 py-3 text-sm font-medium border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 bg-slate-50/50 text-slate-800"
                 >
-                  {ALL_USER_ROLES.map((role) => (
+                  {[...ALL_USER_ROLES, 'estudiante' as UserRole].map((role) => (
                     <option key={role} value={role}>
                       {USER_ROLE_LABELS[role]}
                     </option>
@@ -433,7 +440,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </select>
               </div>
               <p className="mt-1 text-[11px] text-slate-500">
-                Si cuentas con varios roles institucionales (Tutor, Rector, Inspector, DECE, Secretaría), podrás alternar desde tu sesión.
+                Los estudiantes autorizados ingresan directamente a su curso con su cédula y clave; el personal con varios roles puede alternar desde su sesión.
               </p>
             </div>
 

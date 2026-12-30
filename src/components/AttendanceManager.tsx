@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckCheck, Clock, FileWarning, UserX } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, Clock, FileWarning, UserX } from 'lucide-react';
 import { useSchool } from '../context/SchoolContext';
 import {
   AttendanceStatus,
@@ -33,12 +33,16 @@ const STATUS_META: Record<
 
 interface AttendanceManagerProps {
   initialCourseId?: string;
+  lockedCourseId?: string;
+  onBackToMyCourses?: () => void;
   currentTeacher?: TeacherProfile | null;
   activeRole?: UserRole;
 }
 
 export const AttendanceManager: React.FC<AttendanceManagerProps> = ({
   initialCourseId,
+  lockedCourseId,
+  onBackToMyCourses,
   currentTeacher,
   activeRole = 'docente',
 }) => {
@@ -50,7 +54,7 @@ export const AttendanceManager: React.FC<AttendanceManagerProps> = ({
   } = useSchool();
 
   const viewAll = canViewAllAcademicRecords(activeRole) || !currentTeacher;
-  const visibleCourses = viewAll
+  const allVisibleCourses = viewAll
     ? state.courses
     : state.courses.filter(
         (c) =>
@@ -59,16 +63,24 @@ export const AttendanceManager: React.FC<AttendanceManagerProps> = ({
           ) ||
           (activeRole === 'tutor' && currentTeacher.tutorCourseId === c.id)
       );
+  const lockedCourse = lockedCourseId
+    ? allVisibleCourses.find((c) => c.id === lockedCourseId)
+    : undefined;
+  const visibleCourses = lockedCourse ? [lockedCourse] : allVisibleCourses;
+  const isCourseLocked = Boolean(lockedCourse);
   const visibleCourseIds = new Set(visibleCourses.map((c) => c.id));
 
   const [courseId, setCourseId] = useState<string>(
-    initialCourseId && visibleCourses.some((c) => c.id === initialCourseId)
-      ? initialCourseId
-      : visibleCourses[0]?.id || ''
+    lockedCourse?.id ??
+      (initialCourseId && visibleCourses.some((c) => c.id === initialCourseId)
+        ? initialCourseId
+        : visibleCourses[0]?.id || '')
   );
-  const effectiveCourseId = visibleCourses.some((c) => c.id === courseId)
-    ? courseId
-    : (visibleCourses[0]?.id ?? '');
+  const effectiveCourseId = lockedCourse
+    ? lockedCourse.id
+    : visibleCourses.some((c) => c.id === courseId)
+      ? courseId
+      : (visibleCourses[0]?.id ?? '');
 
   const [date, setDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
 
@@ -80,7 +92,9 @@ export const AttendanceManager: React.FC<AttendanceManagerProps> = ({
     (a) =>
       a.justificationRequest &&
       a.justificationStatus === 'pendiente' &&
-      (viewAll || visibleCourseIds.has(a.courseId))
+      (isCourseLocked
+        ? a.courseId === effectiveCourseId
+        : viewAll || visibleCourseIds.has(a.courseId))
   );
 
   return (
@@ -128,22 +142,40 @@ export const AttendanceManager: React.FC<AttendanceManagerProps> = ({
       ) : (
         <>
           {/* Course Selector */}
-          <div className="flex flex-wrap items-center gap-2">
-            {visibleCourses.map((course) => (
-              <button
-                key={course.id}
-                type="button"
-                onClick={() => setCourseId(course.id)}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap ${
-                  course.id === effectiveCourseId
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {course.name}
-              </button>
-            ))}
-          </div>
+          {isCourseLocked ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-900 text-white border border-slate-900 whitespace-nowrap">
+                {lockedCourse?.name}
+              </span>
+              {onBackToMyCourses && (
+                <button
+                  type="button"
+                  onClick={onBackToMyCourses}
+                  className="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Volver a Mis Cursos</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {visibleCourses.map((course) => (
+                <button
+                  key={course.id}
+                  type="button"
+                  onClick={() => setCourseId(course.id)}
+                  className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap ${
+                    course.id === effectiveCourseId
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {course.name}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Pending Parent Justifications */}
           {pendingJustifications.length > 0 && (

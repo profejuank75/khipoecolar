@@ -90,7 +90,9 @@ function mapRoleToken(token: string): UserRole | null {
     return 'coordinador';
   }
   if (norm === 'secretaria' || norm === 'secretario') return 'secretaria';
-  return ALL_USER_ROLES.includes(norm as UserRole) ? (norm as UserRole) : null;
+  return ALL_USER_ROLES.includes(norm as (typeof ALL_USER_ROLES)[number])
+    ? (norm as (typeof ALL_USER_ROLES)[number])
+    : null;
 }
 
 export function generateTeachersCsvTemplate(courses: Course[]): string {

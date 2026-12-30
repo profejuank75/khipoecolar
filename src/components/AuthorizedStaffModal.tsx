@@ -1,15 +1,34 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShieldCheck, UserCheck, UserX, X } from 'lucide-react';
-import { ALL_USER_ROLES, USER_ROLE_LABELS, UserRole } from '../types/education';
+import {
+  ALL_USER_ROLES,
+  USER_ROLE_LABELS,
+  UserRole,
+  isManagementRole,
+} from '../types/education';
 import { useSchool } from '../context/SchoolContext';
 
 interface AuthorizedStaffModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialFilter?: 'all' | 'staff' | 'students';
+  activeRole?: UserRole;
 }
 
-export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOpen, onClose }) => {
-  const { schoolMembers, authorizeSchoolMember, cloudConnected, isSchoolMemberView } = useSchool();
+export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({
+  isOpen,
+  onClose,
+  initialFilter = 'staff',
+  activeRole,
+}) => {
+  const {
+    state,
+    schoolMembers,
+    authorizeSchoolMember,
+    cloudConnected,
+    isSchoolMemberView,
+  } = useSchool();
+  const [filterTab, setFilterTab] = useState<'all' | 'staff' | 'students'>(initialFilter);
   const [memberUid, setMemberUid] = useState('');
   const [email, setEmail] = useState('');
   const [cedula, setCedula] = useState('');
@@ -18,9 +37,28 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setFilterTab(initialFilter);
+      setError(null);
+      setFeedback(null);
+    }
+  }, [isOpen, initialFilter]);
+
   if (!isOpen) return null;
 
-  const canManage = cloudConnected && !isSchoolMemberView;
+  const isAuthorityManager = Boolean(activeRole && isManagementRole(activeRole));
+  const canManageOwner = cloudConnected && !isSchoolMemberView;
+  const canManageStudentsOnly = cloudConnected && isSchoolMemberView && isAuthorityManager;
+
+  const staffMembers = schoolMembers.filter((m) => m.role !== 'estudiante');
+  const studentMembers = schoolMembers.filter((m) => m.role === 'estudiante');
+  const visibleMembers =
+    filterTab === 'students'
+      ? studentMembers
+      : filterTab === 'staff'
+        ? staffMembers
+        : schoolMembers;
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,6 +94,8 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
         cedula: member.cedula,
         role: member.role,
         active: !member.active,
+        ...(member.studentId ? { studentId: member.studentId } : {}),
+        ...(member.courseId ? { courseId: member.courseId } : {}),
       });
       setFeedback(member.active ? 'Acceso revocado al instante.' : 'Acceso reactivado.');
     } catch (err) {
@@ -73,10 +113,14 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Correos Autorizados (Sin Google)
+                {filterTab === 'students'
+                  ? 'Alumnos Activos en la Nube'
+                  : 'Correos y Accesos Autorizados'}
               </h3>
               <p className="text-[11px] text-slate-500">
-                Autoriza el UID de cada docente o secretaría para que sincronicen en tiempo real
+                {filterTab === 'students'
+                  ? 'Supervisa, revoca o reactiva accesos directos de estudiantes por cédula'
+                  : 'Autoriza y gestiona cuentas de personal docente y estudiantes en tiempo real'}
               </p>
             </div>
           </div>
@@ -91,12 +135,51 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
         </div>
 
         <div className="p-6 space-y-5 overflow-y-auto">
-          {!canManage ? (
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit">
+            <button
+              type="button"
+              onClick={() => setFilterTab('staff')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                filterTab === 'staff'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Personal ({staffMembers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterTab('students')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                filterTab === 'students'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Estudiantes ({studentMembers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterTab('all')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                filterTab === 'all'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Todos ({schoolMembers.length})
+            </button>
+          </div>
+
+          {!canManageOwner && !canManageStudentsOnly ? (
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              Conecta la sesión principal del coordinador o administrador en la nube para gestionar correos autorizados.
+              Conecta la sesión de autoridad en la nube para gestionar accesos autorizados.
             </div>
-          ) : (
-            <form onSubmit={handleAdd} className="space-y-3 bg-slate-50 rounded-2xl p-4 border border-slate-200">
+          ) : canManageOwner && filterTab !== 'students' ? (
+            <form
+              onSubmit={handleAdd}
+              className="space-y-3 bg-slate-50 rounded-2xl p-4 border border-slate-200"
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-700 mb-1">
@@ -157,17 +240,6 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
                 </div>
               </div>
 
-              {error && (
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
-                  {error}
-                </div>
-              )}
-              {feedback && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                  {feedback}
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={saving}
@@ -176,67 +248,99 @@ export const AuthorizedStaffModal: React.FC<AuthorizedStaffModalProps> = ({ isOp
                 {saving ? 'Autorizando...' : 'Autorizar docente'}
               </button>
             </form>
+          ) : null}
+
+          {error && (
+            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              {error}
+            </div>
+          )}
+          {feedback && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+              {feedback}
+            </div>
           )}
 
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-slate-800">
-              Personal autorizado ({schoolMembers.length})
+              {filterTab === 'students'
+                ? `Estudiantes autorizados (${visibleMembers.length})`
+                : filterTab === 'staff'
+                  ? `Personal autorizado (${visibleMembers.length})`
+                  : `Total de cuentas autorizadas (${visibleMembers.length})`}
             </h4>
-            {schoolMembers.length === 0 ? (
+            {visibleMembers.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-2xl">
-                Aún no hay correos docentes autorizados. Cuando un docente cree y verifique su cuenta desde &ldquo;Ingresar con correo institucional&rdquo;, copia su UID aquí.
+                {filterTab === 'students'
+                  ? 'Aún no hay estudiantes activados en la nube. Edita la ficha de un alumno para asignarle cédula y clave y pulsa "Activar Accesos Alumnos".'
+                  : 'Aún no hay cuentas autorizadas registradas en esta vista.'}
               </p>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
-                {schoolMembers.map((m) => (
-                  <div
-                    key={m.uid}
-                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-slate-900 truncate">
-                          {m.email}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                {visibleMembers.map((m) => {
+                  const matchedStudent =
+                    m.role === 'estudiante' && m.studentId
+                      ? state.students.find((s) => s.id === m.studentId)
+                      : undefined;
+                  const matchedCourse =
+                    m.role === 'estudiante' && m.courseId
+                      ? state.courses.find((c) => c.id === m.courseId)
+                      : undefined;
+                  const canToggleThis =
+                    canManageOwner || (canManageStudentsOnly && m.role === 'estudiante');
+
+                  return (
+                    <div
+                      key={m.uid}
+                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-900 truncate">
+                            {matchedStudent ? matchedStudent.fullName : m.email}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              m.active
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {m.active ? 'Activo' : 'Revocado'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 font-mono truncate">
+                          C.I. {m.cedula} · {USER_ROLE_LABELS[m.role]}
+                          {matchedCourse ? ` · ${matchedCourse.name}` : ''} · UID:{' '}
+                          {m.uid.slice(0, 10)}...
+                        </p>
+                      </div>
+                      {canToggleThis && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive(m)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-medium inline-flex items-center gap-1 border transition-colors ${
                             m.active
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-rose-50 text-rose-700'
+                              ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
+                              : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
                           }`}
                         >
-                          {m.active ? 'Activo' : 'Revocado'}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 font-mono truncate">
-                        C.I. {m.cedula} · {USER_ROLE_LABELS[m.role]} · UID: {m.uid.slice(0, 10)}...
-                      </p>
+                          {m.active ? (
+                            <>
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>Revocar</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>Reactivar</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
-                    {canManage && (
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleActive(m)}
-                        className={`px-3 py-1.5 rounded-xl text-[11px] font-medium inline-flex items-center gap-1 border transition-colors ${
-                          m.active
-                            ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
-                            : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
-                        }`}
-                      >
-                        {m.active ? (
-                          <>
-                            <UserX className="w-3.5 h-3.5" />
-                            <span>Revocar</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserCheck className="w-3.5 h-3.5" />
-                            <span>Reactivar</span>
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

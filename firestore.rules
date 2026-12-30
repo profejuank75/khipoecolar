@@ -52,7 +52,21 @@ service cloud.firestore {
     function isSchoolMember(schoolId) {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
+        get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role != 'estudiante';
+    }
+
+    function isStudentMember(schoolId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role == 'estudiante' &&
+        isValidId(get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.studentId) &&
+        isValidId(get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.courseId);
+    }
+
+    function studentMemberData(schoolId) {
+      return get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data;
     }
 
     function isSchoolManager(schoolId) {
@@ -252,10 +266,11 @@ service cloud.firestore {
           'guardianPhone', 'guardianEmail', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'code', 'fullName', 'courseId', 'guardianName', 'guardianRelation',
+          'code', 'cedula', 'fullName', 'courseId', 'guardianName', 'guardianRelation',
           'guardianPhone', 'guardianEmail', 'avatarUrl', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         data.code is string && data.code.size() >= 3 && data.code.size() <= 40 &&
+        (!('cedula' in data) || (data.cedula is string && data.cedula.size() == 10 && data.cedula.matches('^[0-9]{10}$'))) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
         isValidId(data.courseId) &&
         data.guardianName is string && data.guardianName.size() >= 2 && data.guardianName.size() <= 120 &&
@@ -340,13 +355,14 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'studentId', 'activityId', 'score', 'observation', 'submittedByStudent',
-          'improvement', 'ownerId', 'createdAt', 'updatedAt'
+          'submissionEvidenceTxt', 'improvement', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.studentId) &&
         isValidId(data.activityId) &&
         (!('score' in data) || data.score == null || (data.score is number && data.score >= 0 && data.score <= 10)) &&
         (!('observation' in data) || (data.observation is string && data.observation.size() <= 300)) &&
         (!('submittedByStudent' in data) || data.submittedByStudent is bool) &&
+        (!('submissionEvidenceTxt' in data) || (data.submissionEvidenceTxt is string && data.submissionEvidenceTxt.size() <= 450000)) &&
         (!('improvement' in data) || isValidGradeImprovement(data.improvement)) &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.createdAt is timestamp && data.updatedAt is timestamp;
@@ -499,11 +515,14 @@ service cloud.firestore {
 
     function isValidSchoolMember(data) {
       return data.keys().hasAll(['uid', 'email', 'cedula', 'role', 'active', 'ownerId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'cedula', 'role', 'active', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'cedula', 'role', 'studentId', 'courseId', 'active', 'ownerId', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
         data.cedula is string && data.cedula.size() == 10 && data.cedula.matches('^[0-9]{10}$') &&
-        data.role is string && data.role in ['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece'] &&
+        data.role is string && data.role in ['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece', 'estudiante'] &&
+        (!('studentId' in data) || isValidId(data.studentId)) &&
+        (!('courseId' in data) || isValidId(data.courseId)) &&
+        (data.role != 'estudiante' || ('studentId' in data && 'courseId' in data)) &&
         data.active is bool &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.createdAt is timestamp && data.updatedAt is timestamp;
@@ -511,10 +530,13 @@ service cloud.firestore {
 
     function isValidUserMembership(data) {
       return data.keys().hasAll(['schoolId', 'cedula', 'role', 'active', 'ownerId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['schoolId', 'cedula', 'role', 'active', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['schoolId', 'cedula', 'role', 'studentId', 'courseId', 'active', 'ownerId', 'createdAt', 'updatedAt']) &&
         isValidId(data.schoolId) &&
         data.cedula is string && data.cedula.size() == 10 && data.cedula.matches('^[0-9]{10}$') &&
-        data.role is string && data.role in ['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece'] &&
+        data.role is string && data.role in ['docente', 'coordinador', 'secretaria', 'tutor', 'rector', 'inspector', 'dece', 'estudiante'] &&
+        (!('studentId' in data) || isValidId(data.studentId)) &&
+        (!('courseId' in data) || isValidId(data.courseId)) &&
+        (data.role != 'estudiante' || ('studentId' in data && 'courseId' in data)) &&
         data.active is bool &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.createdAt is timestamp && data.updatedAt is timestamp;
@@ -526,30 +548,39 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // User-to-school membership lookup (strictly readable by self/admin; managed by verified school owner/admin)
+    // User-to-school membership lookup (strictly readable by self/admin; managed by school owner/admin or manager for students)
     match /userMemberships/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin() || isSchoolManager(resource.data.schoolId));
       allow list: if false;
-      allow create: if isVerified() && isValidId(userId) &&
+      allow create: if isSignedIn() && isValidId(userId) &&
         isValidUserMembership(incoming()) &&
-        isSchoolOwner(incoming().schoolId) &&
+        (
+          isSchoolOwner(incoming().schoolId) ||
+          (isSchoolManager(incoming().schoolId) && incoming().role == 'estudiante')
+        ) &&
         incoming().ownerId == incoming().schoolId &&
         validCreateTimestamps(incoming());
-      allow update: if isVerified() && isValidId(userId) &&
+      allow update: if isSignedIn() && isValidId(userId) &&
         isValidUserMembership(incoming()) &&
-        isSchoolOwner(existing().schoolId) &&
+        (
+          isSchoolOwner(existing().schoolId) ||
+          (isSchoolManager(existing().schoolId) && existing().role == 'estudiante' && incoming().role == 'estudiante')
+        ) &&
         incoming().schoolId == existing().schoolId &&
         validUpdateImmutables() && (
           isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['cedula', 'role', 'active', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['cedula', 'role', 'studentId', 'courseId', 'active', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(userId) && isSchoolOwner(existing().schoolId);
+      allow delete: if isSignedIn() && isValidId(userId) && (
+        isSchoolOwner(existing().schoolId) ||
+        (isSchoolManager(existing().schoolId) && existing().role == 'estudiante')
+      );
     }
 
     // Root School Document
     match /schools/{schoolId} {
       allow get: if isValidId(schoolId) && (
-        canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+        canReadSchool(schoolId) || isStudentMember(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
       );
       allow list: if isVerified() && isOwnerOrAdmin(existing());
       allow create: if isVerified() && isValidId(schoolId) &&
@@ -577,24 +608,32 @@ service cloud.firestore {
 
       match /members/{memberUid} {
         allow get: if isValidId(memberUid) && (
-          (isSignedIn() && memberUid == request.auth.uid) || isSchoolOwner(schoolId)
+          (isSignedIn() && memberUid == request.auth.uid) || isSchoolOwner(schoolId) || isSchoolManager(schoolId)
         );
-        allow list: if isVerified() && isSchoolOwner(schoolId);
-        allow create: if isVerified() && isValidId(memberUid) &&
+        allow list: if (isVerified() && isSchoolOwner(schoolId)) || isSchoolManager(schoolId);
+        allow create: if isSignedIn() && isValidId(memberUid) &&
           isValidSchoolMember(incoming()) &&
           incoming().uid == memberUid &&
           incoming().ownerId == schoolId &&
-          validCreateTimestamps(incoming()) &&
-          isSchoolOwner(schoolId);
-        allow update: if isVerified() && isValidId(memberUid) &&
+          validCreateTimestamps(incoming()) && (
+            isSchoolOwner(schoolId) ||
+            (isSchoolManager(schoolId) && incoming().role == 'estudiante')
+          );
+        allow update: if isSignedIn() && isValidId(memberUid) &&
           isValidSchoolMember(incoming()) &&
           incoming().uid == memberUid &&
-          isSchoolOwner(schoolId) &&
+          (
+            isSchoolOwner(schoolId) ||
+            (isSchoolManager(schoolId) && existing().role == 'estudiante' && incoming().role == 'estudiante')
+          ) &&
           validUpdateImmutables() && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'cedula', 'role', 'active', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'cedula', 'role', 'studentId', 'courseId', 'active', 'updatedAt'])
           );
-        allow delete: if isVerified() && isValidId(memberUid) && isSchoolOwner(schoolId);
+        allow delete: if isSignedIn() && isValidId(memberUid) && (
+          isSchoolOwner(schoolId) ||
+          (isSchoolManager(schoolId) && existing().role == 'estudiante')
+        );
       }
 
       match /teachers/{teacherId} {
@@ -621,7 +660,9 @@ service cloud.firestore {
 
       match /courses/{courseId} {
         allow get: if isValidId(courseId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && courseId == studentMemberData(schoolId).courseId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
         allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isVerified() && isValidId(courseId) &&
@@ -645,9 +686,13 @@ service cloud.firestore {
 
       match /subjects/{subjectId} {
         allow get: if isValidId(subjectId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && existing().courseId == studentMemberData(schoolId).courseId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
+        allow list: if isSchoolMember(schoolId) ||
+          isOwnerOrAdmin(existing()) ||
+          (isStudentMember(schoolId) && existing().courseId == studentMemberData(schoolId).courseId);
         allow create: if isVerified() && isValidId(subjectId) &&
           isValidSubject(incoming()) &&
           incoming().ownerId == request.auth.uid &&
@@ -669,7 +714,9 @@ service cloud.firestore {
 
       match /students/{studentId} {
         allow get: if isValidId(studentId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && studentId == studentMemberData(schoolId).studentId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
         allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(studentId) &&
@@ -684,16 +731,20 @@ service cloud.firestore {
           (isSchoolOwner(schoolId) || isSchoolManager(schoolId)) &&
           validUpdateImmutables() && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'courseId', 'guardianName', 'guardianRelation', 'guardianPhone', 'guardianEmail', 'avatarUrl', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['code', 'cedula', 'fullName', 'courseId', 'guardianName', 'guardianRelation', 'guardianPhone', 'guardianEmail', 'avatarUrl', 'updatedAt'])
           );
         allow delete: if isVerified() && isValidId(studentId) && isOwnerOrAdmin(existing());
       }
 
       match /scheduleSlots/{slotId} {
         allow get: if isValidId(slotId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && existing().courseId == studentMemberData(schoolId).courseId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
+        allow list: if isSchoolMember(schoolId) ||
+          isOwnerOrAdmin(existing()) ||
+          (isStudentMember(schoolId) && existing().courseId == studentMemberData(schoolId).courseId);
         allow create: if isSignedIn() && isValidId(slotId) &&
           isValidScheduleSlot(incoming()) &&
           (
@@ -713,9 +764,13 @@ service cloud.firestore {
 
       match /activities/{activityId} {
         allow get: if isValidId(activityId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && existing().courseId == studentMemberData(schoolId).courseId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
+        allow list: if isSchoolMember(schoolId) ||
+          isOwnerOrAdmin(existing()) ||
+          (isStudentMember(schoolId) && existing().courseId == studentMemberData(schoolId).courseId);
         allow create: if isSignedIn() && isValidId(activityId) &&
           isValidActivity(incoming()) &&
           (
@@ -735,31 +790,62 @@ service cloud.firestore {
 
       match /grades/{gradeId} {
         allow get: if isValidId(gradeId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && existing().studentId == studentMemberData(schoolId).studentId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
+        allow list: if isSchoolMember(schoolId) ||
+          isOwnerOrAdmin(existing()) ||
+          (isStudentMember(schoolId) && existing().studentId == studentMemberData(schoolId).studentId);
         allow create: if isSignedIn() && isValidId(gradeId) &&
           isValidGrade(incoming()) &&
           (
             (incoming().ownerId == request.auth.uid && isSchoolOwner(schoolId)) ||
-            (incoming().ownerId == schoolId && isSchoolMember(schoolId))
+            (incoming().ownerId == schoolId && isSchoolMember(schoolId)) ||
+            (
+              incoming().ownerId == schoolId &&
+              isStudentMember(schoolId) &&
+              incoming().studentId == studentMemberData(schoolId).studentId &&
+              gradeId == studentMemberData(schoolId).studentId + '_' + incoming().activityId &&
+              incoming().submittedByStudent == true &&
+              (!('score' in incoming()) || incoming().score == null) &&
+              !('observation' in incoming()) &&
+              !('improvement' in incoming()) &&
+              exists(/databases/$(database)/documents/schools/$(schoolId)/activities/$(incoming().activityId)) &&
+              get(/databases/$(database)/documents/schools/$(schoolId)/activities/$(incoming().activityId)).data.courseId == studentMemberData(schoolId).courseId &&
+              get(/databases/$(database)/documents/schools/$(schoolId)/activities/$(incoming().activityId)).data.published == true
+            )
           ) &&
           validCreateTimestamps(incoming());
         allow update: if isSignedIn() && isValidId(gradeId) &&
           isValidGrade(incoming()) &&
-          (isSchoolOwner(schoolId) || isSchoolMember(schoolId)) &&
           validUpdateImmutables() && (
-            isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['score', 'observation', 'submittedByStudent', 'improvement', 'updatedAt'])
+            (
+              (isSchoolOwner(schoolId) || isSchoolMember(schoolId)) && (
+                isAdmin() ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['score', 'observation', 'submittedByStudent', 'submissionEvidenceTxt', 'improvement', 'updatedAt'])
+              )
+            ) ||
+            (
+              isStudentMember(schoolId) &&
+              existing().studentId == studentMemberData(schoolId).studentId &&
+              (!('score' in existing()) || existing().score == null) &&
+              incoming().submittedByStudent == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['submittedByStudent', 'submissionEvidenceTxt', 'updatedAt'])
+            )
           );
         allow delete: if isVerified() && isValidId(gradeId) && isOwnerOrAdmin(existing());
       }
 
       match /attendance/{recordId} {
         allow get: if isValidId(recordId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && existing().studentId == studentMemberData(schoolId).studentId) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
+        allow list: if isSchoolMember(schoolId) ||
+          isOwnerOrAdmin(existing()) ||
+          (isStudentMember(schoolId) && existing().studentId == studentMemberData(schoolId).studentId);
         allow create: if isSignedIn() && isValidId(recordId) &&
           isValidAttendance(incoming()) &&
           (
@@ -779,14 +865,28 @@ service cloud.firestore {
 
       match /realtimeEvents/{eventId} {
         allow get: if isValidId(eventId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) ||
+          (isStudentMember(schoolId) && (
+            existing().targetStudentId == studentMemberData(schoolId).studentId ||
+            (existing().targetStudentId == 'all' && existing().courseId == studentMemberData(schoolId).courseId)
+          )) ||
+          (resource != null && isOwnerOrAdmin(existing()))
         );
-        allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
+        allow list: if isSchoolMember(schoolId) ||
+          isOwnerOrAdmin(existing()) ||
+          (isStudentMember(schoolId) && existing().targetStudentId == studentMemberData(schoolId).studentId);
         allow create: if isSignedIn() && isValidId(eventId) &&
           isValidRealtimeEvent(incoming()) &&
           (
             (incoming().ownerId == request.auth.uid && isSchoolOwner(schoolId)) ||
-            (incoming().ownerId == schoolId && isSchoolMember(schoolId))
+            (incoming().ownerId == schoolId && isSchoolMember(schoolId)) ||
+            (
+              incoming().ownerId == schoolId &&
+              isStudentMember(schoolId) &&
+              incoming().targetStudentId == studentMemberData(schoolId).studentId &&
+              incoming().courseId == studentMemberData(schoolId).courseId &&
+              incoming().category == 'tarea'
+            )
           ) &&
           validCreateTimestamps(incoming());
         allow update: if false;
@@ -849,7 +949,7 @@ service cloud.firestore {
 
       match /institutionalData/{dataId} {
         allow get: if isValidId(dataId) && (
-          canReadSchool(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
+          canReadSchool(schoolId) || isStudentMember(schoolId) || (resource != null && isOwnerOrAdmin(existing()))
         );
         allow list: if isSchoolMember(schoolId) || isOwnerOrAdmin(existing());
         allow create: if isSignedIn() && isValidId(dataId) &&

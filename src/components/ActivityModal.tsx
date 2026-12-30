@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Camera,
   Video,
@@ -25,6 +25,7 @@ interface ActivityModalProps {
   subjects?: Subject[];
   initialCourseId: string;
   initialSubjectId: string;
+  lockedCourseId?: string;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -34,14 +35,20 @@ export const ActivityModal: React.FC<ActivityModalProps> = ({
   subjects,
   initialCourseId,
   initialSubjectId,
+  lockedCourseId,
   isOpen,
   onClose,
 }) => {
   const { state, createActivity } = useSchool();
   const availableSubjects = subjects ?? state.subjects;
+  const lockedCourse = lockedCourseId
+    ? courses.find((c) => c.id === lockedCourseId)
+    : undefined;
+  const displayCourses = lockedCourse ? [lockedCourse] : courses;
+  const isCourseLocked = Boolean(lockedCourse) || displayCourses.length === 1;
 
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([
-    initialCourseId || courses[0]?.id || '',
+    lockedCourse?.id || initialCourseId || displayCourses[0]?.id || '',
   ]);
   const courseSubjects = availableSubjects.filter((s) =>
     selectedCourseIds.includes(s.courseId)
@@ -49,6 +56,18 @@ export const ActivityModal: React.FC<ActivityModalProps> = ({
   const [subjectId, setSubjectId] = useState<string>(
     initialSubjectId || courseSubjects[0]?.id || ''
   );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const targetCourseId = lockedCourse?.id || initialCourseId || displayCourses[0]?.id || '';
+    setSelectedCourseIds(targetCourseId ? [targetCourseId] : []);
+    const matchingSubs = availableSubjects.filter((s) => s.courseId === targetCourseId);
+    setSubjectId(
+      initialSubjectId && matchingSubs.some((s) => s.id === initialSubjectId)
+        ? initialSubjectId
+        : matchingSubs[0]?.id || ''
+    );
+  }, [isOpen, lockedCourse?.id, initialCourseId, initialSubjectId]);
   const [title, setTitle] = useState('');
   const [type, setType] = useState<ActivityType>('tarea');
   const [periodId, setPeriodId] = useState<string>(state.activePeriodId);
@@ -177,27 +196,46 @@ export const ActivityModal: React.FC<ActivityModalProps> = ({
 
             <div className="md:col-span-4">
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Cursos Destino (Selecciona uno o varios)
+                {isCourseLocked ? 'Curso Destino' : 'Cursos Destino (Selecciona uno o varios)'}
               </label>
-              <div className="max-h-28 overflow-y-auto p-2 border border-slate-200 rounded-xl bg-slate-50/50 space-y-1">
-                {courses.map((c) => {
-                  const checked = selectedCourseIds.includes(c.id);
-                  return (
-                    <label
+              {isCourseLocked ? (
+                <div className="p-2.5 border border-slate-200 rounded-xl bg-slate-50/70">
+                  {displayCourses.map((c) => (
+                    <div
                       key={c.id}
-                      className="flex items-center gap-2 text-xs text-slate-800 cursor-pointer hover:bg-slate-100 p-1 rounded"
+                      className="flex items-center gap-2 text-xs font-semibold text-slate-900"
                     >
                       <input
                         type="checkbox"
-                        checked={checked}
-                        onChange={() => handleToggleCourse(c.id)}
+                        checked
+                        readOnly
                         className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700"
                       />
                       <span className="truncate">{c.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="max-h-28 overflow-y-auto p-2 border border-slate-200 rounded-xl bg-slate-50/50 space-y-1">
+                  {displayCourses.map((c) => {
+                    const checked = selectedCourseIds.includes(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className="flex items-center gap-2 text-xs text-slate-800 cursor-pointer hover:bg-slate-100 p-1 rounded"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleCourse(c.id)}
+                          className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700"
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="md:col-span-3">

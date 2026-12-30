@@ -40,6 +40,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { EmailAuthModal } from './components/EmailAuthModal';
 import {
   EarlyAlertPrefill,
+  Student,
   TeacherProfile,
   USER_ROLE_LABELS,
   UserRole,
@@ -49,7 +50,8 @@ import {
 const AUTH_STORAGE_KEY = 'khipuescolar_auth_v2';
 
 interface AuthSession {
-  teacherId: string;
+  teacherId?: string;
+  studentId?: string;
   activeRole: UserRole;
 }
 
@@ -58,7 +60,7 @@ function loadAuthSession(): AuthSession | null {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as AuthSession;
-      if (parsed?.teacherId) return parsed;
+      if (parsed?.teacherId || parsed?.studentId) return parsed;
     }
   } catch {
     // ignore
@@ -117,9 +119,15 @@ const PlatformWorkspace: React.FC = () => {
   );
   const [alertPrefill, setAlertPrefill] = useState<EarlyAlertPrefill | null>(null);
 
-  const currentTeacher: TeacherProfile | null = authSession
-    ? state.teachers.find((t) => t.id === authSession.teacherId) ?? null
-    : null;
+  const currentTeacher: TeacherProfile | null =
+    authSession && authSession.activeRole !== 'estudiante' && authSession.teacherId
+      ? state.teachers.find((t) => t.id === authSession.teacherId) ?? null
+      : null;
+
+  const currentStudent: Student | null =
+    authSession?.activeRole === 'estudiante' && authSession.studentId
+      ? state.students.find((s) => s.id === authSession.studentId) ?? null
+      : null;
 
   const saveSession = (next: AuthSession | null) => {
     setAuthSession(next);
@@ -135,15 +143,24 @@ const PlatformWorkspace: React.FC = () => {
   };
 
   const handleLoginSuccess = (teacher: TeacherProfile, initialRole: UserRole) => {
-    saveSession({ teacherId: teacher.id, activeRole: initialRole });
+    const safeRole: UserRole = initialRole === 'estudiante' ? teacher.roles[0] : initialRole;
+    saveSession({ teacherId: teacher.id, activeRole: safeRole });
     setFocusedCourseId(undefined);
     setFocusedSubjectId(undefined);
     setWorkspaceMode('portal');
-    setSection(isManagementRole(initialRole) ? 'coordinacion' : 'mis_cursos');
+    setSection(isManagementRole(safeRole) ? 'coordinacion' : 'mis_cursos');
+  };
+
+  const handleStudentLoginSuccess = (student: Student) => {
+    saveSession({ studentId: student.id, activeRole: 'estudiante' });
+    setSelectedStudentId(student.id);
+    setFocusedCourseId(undefined);
+    setFocusedSubjectId(undefined);
+    setWorkspaceMode('mobile');
   };
 
   const handleSwitchRole = (role: UserRole) => {
-    if (!authSession || !currentTeacher) return;
+    if (!authSession || !currentTeacher || role === 'estudiante') return;
     if (!currentTeacher.roles.includes(role)) return;
     saveSession({ teacherId: currentTeacher.id, activeRole: role });
     setFocusedCourseId(undefined);
@@ -183,6 +200,7 @@ const PlatformWorkspace: React.FC = () => {
 
   const handleOpenCourseAttendance = (courseId: string) => {
     setFocusedCourseId(courseId);
+    setFocusedSubjectId(undefined);
     setSection('asistencia');
   };
 
@@ -192,6 +210,60 @@ const PlatformWorkspace: React.FC = () => {
     setWorkspaceMode('portal');
   };
 
+  // Dedicated isolated Student workspace (PC & Celular, strictly scoped to own course)
+  if (authSession?.activeRole === 'estudiante' && currentStudent) {
+    const studentCourse = state.courses.find((c) => c.id === currentStudent.courseId);
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-40">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <KhipuLogo size="sm" />
+              <div className="hidden sm:flex items-center gap-2 text-xs text-slate-600 border-l border-slate-200 pl-3 truncate">
+                <span className="font-semibold text-slate-900 truncate">
+                  {currentStudent.fullName}
+                </span>
+                <span>·</span>
+                <span className="text-blue-700 font-medium truncate">
+                  {studentCourse?.name ?? 'Curso asignado'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              {cloudConnected && (
+                <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>{cloudSyncing ? 'Sincronizando...' : 'Conectado a Nube'}</span>
+                </span>
+              )}
+              <PWAInstallButton compact />
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Salir</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+          <MobileParentStudentApp
+            selectedStudentId={currentStudent.id}
+            onSelectStudent={() => {}}
+            onBackToTeacherPortal={() => {}}
+            lockedStudent={currentStudent}
+            onStudentLogout={() => void handleLogout()}
+          />
+        </main>
+        <OfflineIndicator />
+      </div>
+    );
+  }
+
   if (!currentTeacher && workspaceMode !== 'mobile') {
     return (
       <LoginScreen
@@ -199,6 +271,7 @@ const PlatformWorkspace: React.FC = () => {
         academicYear={state.academicYear}
         teachers={state.teachers}
         onLoginSuccess={handleLoginSuccess}
+        onStudentLoginSuccess={handleStudentLoginSuccess}
         onOpenFamilyMobile={() => setWorkspaceMode('mobile')}
       />
     );
@@ -269,6 +342,8 @@ const PlatformWorkspace: React.FC = () => {
                 setWorkspaceMode('portal');
                 return;
               }
+              setFocusedCourseId(undefined);
+              setFocusedSubjectId(undefined);
               setWorkspaceMode('portal');
               setSection(isManagementRole(activeRole) ? 'coordinacion' : 'mis_cursos');
             }}
@@ -289,6 +364,8 @@ const PlatformWorkspace: React.FC = () => {
                     key={key}
                     type="button"
                     onClick={() => {
+                      setFocusedCourseId(undefined);
+                      setFocusedSubjectId(undefined);
                       setWorkspaceMode('portal');
                       setSection(key);
                     }}
@@ -562,7 +639,10 @@ const PlatformWorkspace: React.FC = () => {
                 />
               )}
               {section === 'cursos' && (
-                <CoursesAndStudents onOpenMobileForStudent={openMobileForStudent} />
+                <CoursesAndStudents
+                  onOpenMobileForStudent={openMobileForStudent}
+                  activeRole={activeRole}
+                />
               )}
               {section === 'horarios' && (
                 <ScheduleGenerator
@@ -575,6 +655,12 @@ const PlatformWorkspace: React.FC = () => {
                   key={`act-${currentTeacher.id}-${activeRole}-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
                   initialSubjectId={focusedSubjectId}
+                  lockedCourseId={focusedCourseId}
+                  onBackToMyCourses={() => {
+                    setFocusedCourseId(undefined);
+                    setFocusedSubjectId(undefined);
+                    setSection('mis_cursos');
+                  }}
                   currentTeacher={currentTeacher}
                   activeRole={activeRole}
                 />
@@ -584,6 +670,12 @@ const PlatformWorkspace: React.FC = () => {
                   key={`grd-${currentTeacher.id}-${activeRole}-${focusedCourseId ?? 'default'}-${focusedSubjectId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
                   initialSubjectId={focusedSubjectId}
+                  lockedCourseId={focusedCourseId}
+                  onBackToMyCourses={() => {
+                    setFocusedCourseId(undefined);
+                    setFocusedSubjectId(undefined);
+                    setSection('mis_cursos');
+                  }}
                   currentTeacher={currentTeacher}
                   activeRole={activeRole}
                   actorName={currentTeacher.fullName}
@@ -594,6 +686,12 @@ const PlatformWorkspace: React.FC = () => {
                 <AttendanceManager
                   key={`att-${currentTeacher.id}-${activeRole}-${focusedCourseId ?? 'default'}`}
                   initialCourseId={focusedCourseId}
+                  lockedCourseId={focusedCourseId}
+                  onBackToMyCourses={() => {
+                    setFocusedCourseId(undefined);
+                    setFocusedSubjectId(undefined);
+                    setSection('mis_cursos');
+                  }}
                   currentTeacher={currentTeacher}
                   activeRole={activeRole}
                 />
@@ -631,7 +729,11 @@ const PlatformWorkspace: React.FC = () => {
               <button
                 key={key}
                 type="button"
-                onClick={() => setSection(key)}
+                onClick={() => {
+                  setFocusedCourseId(undefined);
+                  setFocusedSubjectId(undefined);
+                  setSection(key);
+                }}
                 className={`min-h-[44px] min-w-[54px] flex-1 flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors shrink-0 ${
                   active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-900'
                 }`}
